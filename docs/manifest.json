@@ -1,0 +1,19 @@
+{
+  "name": "MERGE 1.0 km Radar Alert",
+  "short_name": "Radar MERGE",
+  "description": "Radar opadów IMGW MERGE 1.0 km z powiadomieniami Push w chmurze (0 MB w tle).",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#020617",
+  "theme_color": "#0284c7",
+  "icons": [
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

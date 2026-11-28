@@ -1,0 +1,3326 @@
+<!DOCTYPE html>
+<html lang="pl" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IMGW MERGE 1.0 km — Radar Opadów i Powiadomienia (PWA)</title>
+
+  <!-- PWA Manifest i obsługa instalacji (Android / iOS) -->
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0284c7" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Radar MERGE" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+
+  <!-- Tone.js do syntezy dźwięków alarmowych (bez zewnętrznych plików audio) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+  <!-- Tesseract.js v5 (lokalny OCR w przeglądarce do odczytu godziny startu z klatki 0) -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+  <style>
+    input[type="range"] {
+      touch-action: manipulation;
+    }
+    .radar-stage {
+      aspect-ratio: 1 / 1;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans antialiased min-h-screen flex flex-col transition-colors duration-200">
+
+  <!-- Kontener powiadomień Toast -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
+
+  <!-- Górny pasek nawigacji -->
+  <header class="bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Logo i status -->
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 via-blue-600 to-fuchsia-600 text-white flex items-center justify-center shadow-md shrink-0">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v2m0 14v2m9-9h-2M5 12H3m15.364-6.364l-1.414 1.414M7.05 16.95l-1.414 1.414m12.728 0l-1.414-1.414M7.05 7.05L5.636 5.636M12 8a4 4 0 100 8 4 4 0 000-8z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-base sm:text-lg font-extrabold tracking-tight truncate">
+              MERGE 1.0 km · Radar Alert
+            </h1>
+            <span id="source-mode-badge" class="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800">
+              <span id="source-mode-dot" class="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse"></span>
+              <span id="source-mode-text">Inicjalizacja...</span>
+            </span>
+          </div>
+          <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+            Model IMGW-PIB (dr Alan Mandal) · Prognoza 8h · Wykrywanie Deszczu i Śniegu
+          </p>
+        </div>
+      </div>
+
+      <!-- Przyciski akcji globalnych -->
+      <div class="flex items-center gap-2 flex-wrap">
+        <button
+          id="pwa-install-btn"
+          type="button"
+          class="hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+        >
+          <span>📲 Zainstaluj PWA</span>
+        </button>
+        <button
+          id="watchdog-btn"
+          type="button"
+          title="Automatyczne pobieranie i skanowanie co 10 minut"
+          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold transition cursor-pointer"
+        >
+          <span id="watchdog-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span>Strażnik 10m</span>
+        </button>
+
+        <button
+          id="push-perm-btn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+        >
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>
+          <span id="push-perm-label">Włącz Push</span>
+        </button>
+
+        <button
+          id="theme-toggle-btn"
+          type="button"
+          class="p-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition cursor-pointer"
+          aria-label="Przełącz motyw jasny/ciemny"
+        >
+          <svg class="w-4 h-4 dark:hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" /></svg>
+          <svg class="w-4 h-4 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" /></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Główny układ aplikacji -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-5 space-y-4">
+
+    <!-- Baner informacyjny o CORS / źródle danych -->
+    <div id="cors-banner" class="hidden rounded-2xl border border-amber-300 dark:border-amber-800/80 bg-amber-50 dark:bg-amber-950/40 text-amber-950 dark:text-amber-100 p-4 text-xs sm:text-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div class="flex items-start gap-3">
+        <svg class="w-5 h-5 text-amber-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+        <div class="space-y-1">
+          <p id="cors-banner-title" class="font-bold">Automatyczne obejście CORS napotkało limit bramek proxy</p>
+          <p id="cors-banner-desc" class="opacity-90 leading-relaxed">
+            Możesz ponowić próbę automatycznego obejścia, <strong>wgrać pobrany plik MERGE.mp4</strong> (1 kliknięcie) lub wkleić własny darmowy Cloudflare Worker w sekcji „Zaawansowane” poniżej.
+          </p>
+          <div id="cors-diag-list" class="hidden text-[11px] font-mono opacity-85 pt-1 break-words"></div>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <button id="banner-retry-bypass-btn" type="button" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition cursor-pointer">
+          Ponów Auto-Obejście
+        </button>
+        <a href="https://modele.imgw.pl/wp-content/uploads/production/prognozy_wideo/merge/MERGE.mp4" target="_blank" rel="noopener noreferrer" download="MERGE.mp4" class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition">
+          Pobierz MERGE.mp4
+        </a>
+        <label for="mp4-file-input" class="px-3 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 text-xs font-bold transition cursor-pointer">
+          Wgraj plik
+        </label>
+        <button id="banner-sim-btn" type="button" class="px-3 py-2 rounded-xl border border-amber-400 dark:border-amber-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-bold transition cursor-pointer">
+          Symulator
+        </button>
+      </div>
+    </div>
+
+    <!-- Siatka 2-kolumnowa (Mapa radaru po lewej, Panel alertów i ustawień po prawej) -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+      <!-- LEWA KOLUMNA (7/12): ODTWARZACZ RADARU MERGE + OŚ CZASU 8H -->
+      <section class="lg:col-span-7 space-y-4">
+
+        <!-- Karta mapy radaru -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+          <!-- Pasek wyboru źródła wideo -->
+          <div class="p-3 sm:p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="load-imgw-live-btn" type="button" class="px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold transition cursor-pointer">
+                IMGW Live
+              </button>
+              <label for="mp4-file-input" class="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold transition cursor-pointer border border-slate-200 dark:border-slate-700">
+                Wgraj MERGE.mp4
+              </label>
+              <input id="mp4-file-input" type="file" accept="video/mp4,video/*" class="hidden" />
+              <button id="start-sim-btn" type="button" class="px-3 py-1.5 rounded-xl bg-fuchsia-600/10 dark:bg-fuchsia-950/60 hover:bg-fuchsia-600/20 text-fuchsia-700 dark:text-fuchsia-300 border border-fuchsia-300/60 dark:border-fuchsia-800 text-xs font-bold transition cursor-pointer">
+                Symulator (Test)
+              </button>
+            </div>
+
+            <button id="scan-all-btn" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+              Skanuj 8h
+            </button>
+          </div>
+
+          <!-- Scena radaru (1:1 jak wideo IMGW MERGE) -->
+          <div id="radar-drop-zone" class="relative w-full radar-stage bg-slate-950 select-none overflow-hidden">
+            <!-- Wideo IMGW -->
+            <video
+              id="merge-video"
+              playsinline
+              muted
+              loop
+              preload="auto"
+              class="absolute inset-0 w-full h-full object-contain bg-slate-950"
+            ></video>
+
+            <!-- Canvas symulatora (ukryty w trybie wideo) -->
+            <canvas
+              id="sim-canvas"
+              width="900"
+              height="900"
+              class="hidden absolute inset-0 w-full h-full object-contain"
+            ></canvas>
+
+            <!-- Warstwa nakładki GPS (celownik, okrąg promienia km, wektor opadu, siatka 21 miast) -->
+            <canvas
+              id="overlay-canvas"
+              width="900"
+              height="900"
+              class="absolute inset-0 w-full h-full cursor-crosshair z-10"
+              title="Kliknij dowolne miejsce na mapie Polski, aby przenieść punkt monitorowania"
+            ></canvas>
+
+            <!-- Nakładka postępu skanowania 49 klatek -->
+            <div id="scan-overlay" class="hidden absolute inset-0 z-20 bg-slate-950/75 backdrop-blur-xs flex flex-col items-center justify-center p-6 text-center">
+              <div class="w-full max-w-xs space-y-3">
+                <div class="w-10 h-10 mx-auto rounded-full border-4 border-sky-500/30 border-t-sky-400 animate-spin"></div>
+                <p id="scan-progress-text" class="text-xs sm:text-sm font-bold text-white">
+                  Przygotowanie skanera 8h...
+                </p>
+                <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                  <div id="scan-progress-bar" class="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-150" style="width: 0%"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Pasek trybu 0 MB (widoczny na starcie przed ręcznym pobraniem MP4) -->
+            <div id="standby-bar" class="absolute inset-x-3 bottom-3 z-20 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 p-3 text-white shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div class="space-y-0.5 min-w-0">
+                <p class="text-xs font-extrabold text-emerald-400 flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span>
+                  <span>Tryb oszczędzania danych (0 MB wideo)</span>
+                </p>
+                <p class="text-[11px] text-slate-300 leading-snug">
+                  Kliknij mapę, aby ustawić GPS. Powiadomienia w chmurze działają w tle bez pobierania MP4.
+                </p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button id="standby-load-live-btn" type="button" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition cursor-pointer">
+                  📡 Załaduj IMGW Live
+                </button>
+                <button id="standby-sim-btn" type="button" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 text-xs font-bold transition cursor-pointer">
+                  Test
+                </button>
+              </div>
+            </div>
+
+            <!-- Nakładka Drag & Drop pliku MP4 -->
+            <div id="drop-overlay" class="hidden absolute inset-0 z-30 bg-sky-600/80 backdrop-blur-xs border-4 border-dashed border-white flex flex-col items-center justify-center text-white p-6 text-center pointer-events-none">
+              <p class="text-lg font-extrabold">Upuść plik MERGE.mp4 tutaj</p>
+              <p class="text-xs opacity-90 mt-1">Natychmiast odczytam zegar z klatki 0 i przeskanuję pełne 8 godzin opadów</p>
+            </div>
+          </div>
+
+          <!-- Pasek sterowania odtwarzaniem i osią czasu 8h -->
+          <div class="p-3.5 sm:p-4 bg-slate-50 dark:bg-slate-900/90 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <!-- Przyciski Play / Krok / Prędkość -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <button id="play-pause-btn" type="button" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-bold hover:opacity-90 transition cursor-pointer min-w-[84px] justify-center">
+                  <span id="play-pause-label">Pauza</span>
+                </button>
+                <button id="step-prev-btn" type="button" class="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold cursor-pointer" title="-10 minut">◀ -10m</button>
+                <button id="step-next-btn" type="button" class="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold cursor-pointer" title="+10 minut">+10m ▶</button>
+              </div>
+
+              <div class="flex items-center gap-2 text-xs">
+                <span class="text-slate-500 dark:text-slate-400">Tempo:</span>
+                <select id="speed-select" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1 text-xs font-semibold">
+                  <option value="0.5">0.5x</option>
+                  <option value="1" selected>1.0x</option>
+                  <option value="1.5">1.5x</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Suwak klatki -->
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center justify-between gap-1 text-xs">
+                <span class="text-slate-500 dark:text-slate-400 font-medium">
+                  Prognoza 8h <span id="forecast-range-label" class="font-mono text-slate-700 dark:text-slate-200">(--:-- → --:--)</span>:
+                </span>
+                <span id="frame-time-label" class="font-bold text-sky-600 dark:text-sky-400 font-mono">
+                  --:-- (+0 min · 0.0s / 0.0s)
+                </span>
+              </div>
+              <input id="timeline-slider" type="range" min="0" max="1000" value="0" class="w-full accent-sky-600 cursor-pointer" />
+            </div>
+
+            <!-- Interaktywny histogram 49 kroków (8 godzin co 10 min) -->
+            <div class="pt-1">
+              <div class="flex items-center justify-between text-[11px] mb-1.5 gap-2">
+                <span class="font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Oś opadów 8h (49 kroków co 10 min · kliknij słupek)
+                </span>
+                <span id="timeline-summary" class="text-slate-500 dark:text-slate-400 font-medium">Brak skanu</span>
+              </div>
+              <div id="timeline-bars" class="h-16 bg-slate-200/70 dark:bg-slate-800/80 rounded-xl p-1.5 flex items-end gap-0.5 border border-slate-200 dark:border-slate-700/80">
+                <div class="w-full h-full flex items-center justify-center text-xs text-slate-500 dark:text-slate-400 text-center px-2">
+                  Kliknij „Skanuj 8h”, aby przeanalizować pełne 8 godzin opadów w Twojej okolicy
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Legenda palety Alana Mandala + Opcje zaawansowane (Proxy / Kalibracja) -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 shadow-sm space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-fuchsia-600 dark:text-fuchsia-400">❄️ Paleta Śniegu (6 stopni)</span>
+                <span class="text-[10px] text-slate-400">Słaby → Śnieżyca</span>
+              </div>
+              <div class="grid grid-cols-6 h-3 rounded-md overflow-hidden border border-slate-300 dark:border-slate-700">
+                <span style="background:#f4d8ee"></span>
+                <span style="background:#dfb2d9"></span>
+                <span style="background:#c98ac3"></span>
+                <span style="background:#b061ac"></span>
+                <span style="background:#943995"></span>
+                <span style="background:#72167a"></span>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-sky-600 dark:text-sky-400">🌧️ Paleta Deszczu (9 stopni)</span>
+                <span class="text-[10px] text-slate-400">Słaby → Ulewa</span>
+              </div>
+              <div class="grid grid-cols-9 h-3 rounded-md overflow-hidden border border-slate-300 dark:border-slate-700">
+                <span style="background:#18b2f5"></span>
+                <span style="background:#1687f0"></span>
+                <span style="background:#145ceb"></span>
+                <span style="background:#1030e0"></span>
+                <span style="background:#f5c614"></span>
+                <span style="background:#f2800f"></span>
+                <span style="background:#dc2a0f"></span>
+                <span style="background:#a2120c"></span>
+                <span style="background:#663412"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sekcja rozwijana: Zaawansowane (Własne Proxy CORS + Kalibracja mapy) -->
+          <details class="pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+            <summary class="font-bold text-slate-600 dark:text-slate-300 cursor-pointer select-none hover:text-sky-500 transition">
+              ⚙️ Zaawansowane: Własne Proxy CORS (24/7) i Kalibracja siatki 21 miast
+            </summary>
+
+            <div class="mt-3 space-y-4">
+              <!-- Własny Proxy CORS -->
+              <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 border border-slate-200 dark:border-slate-700/70">
+                <label for="proxy-input" class="block font-bold text-slate-700 dark:text-slate-200">
+                  Prefiks własnego Proxy CORS (np. Cloudflare Worker)
+                </label>
+                <div class="flex flex-col sm:flex-row gap-2">
+                  <input
+                    id="proxy-input"
+                    type="url"
+                    placeholder="np. https://moj-worker.workers.dev/?url="
+                    class="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs focus:border-sky-500 focus:outline-none"
+                  />
+                  <button id="load-proxy-btn" type="button" class="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold transition cursor-pointer shrink-0">
+                    Pobierz przez Proxy
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                    Aplikacja najpierw sama próbuje publicznych bramek CORS. Własny darmowy Worker gwarantuje 100% stabilności 24/7.
+                  </p>
+                  <button id="copy-worker-btn" type="button" class="text-[11px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer shrink-0">
+                    📋 Skopiuj kod Cloudflare Worker
+                  </button>
+                </div>
+              </div>
+
+              <!-- Nakładki i mikro-kalibracja -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 border border-slate-200 dark:border-slate-700/70">
+                  <span class="font-bold block">Warstwy na mapie</span>
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input id="show-cities-cb" type="checkbox" class="rounded text-sky-600" />
+                    <span>Pokaż siatkę 21 miast (test trafienia)</span>
+                  </label>
+                  <label class="flex items-center gap-2 cursor-pointer">
+                    <input id="show-radius-cb" type="checkbox" checked class="rounded text-sky-600" />
+                    <span>Pokaż okrąg skanowania i wektor</span>
+                  </label>
+                </div>
+
+                <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3 space-y-2 border border-slate-200 dark:border-slate-700/70">
+                  <div class="flex items-center justify-between">
+                    <span class="font-bold">Korekta mapy (X / Y px)</span>
+                    <button id="reset-cal-btn" type="button" class="text-[11px] text-sky-500 hover:underline cursor-pointer">Reset</button>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span class="w-10 font-mono">X: <span id="cal-x-val">0</span></span>
+                    <input id="cal-x-slider" type="range" min="-25" max="25" value="0" class="flex-1 accent-sky-600" />
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span class="w-10 font-mono">Y: <span id="cal-y-val">0</span></span>
+                    <input id="cal-y-slider" type="range" min="-25" max="25" value="0" class="flex-1 accent-sky-600" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- PRAWA KOLUMNA (5/12): WERDYKT ALERTU, WSPÓŁRZĘDNE, OCR I LOGI -->
+      <section class="lg:col-span-5 space-y-4">
+
+        <!-- Karta 1: Werdykt Radarowy (najważniejszy status) -->
+        <div id="verdict-card" class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-3 transition-colors">
+          <div class="flex items-start gap-3">
+            <div id="verdict-icon" class="text-3xl leading-none shrink-0 mt-0.5">📡</div>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center justify-between gap-2">
+                <h2 id="verdict-title" class="text-base sm:text-lg font-extrabold leading-tight">
+                  Tryb oszczędzania danych (PWA · 0 MB)
+                </h2>
+              </div>
+              <p id="verdict-desc" class="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                Wideo MERGE.mp4 nie zostało pobrane na start. Włącz Alerty w Chmurze poniżej, aby otrzymywać powiadomienia Push w tle bez zużycia transferu, lub kliknij „IMGW Live”, aby podejrzeć radar.
+              </p>
+            </div>
+          </div>
+
+          <!-- 3 kluczowe metryki -->
+          <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div class="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
+              <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Godzina / ETA</span>
+              <span id="metric-eta" class="text-xs sm:text-sm font-extrabold mt-0.5 block truncate">—</span>
+            </div>
+            <div class="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
+              <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Dystans / Kier.</span>
+              <span id="metric-dist" class="text-xs sm:text-sm font-extrabold mt-0.5 block truncate">—</span>
+            </div>
+            <div class="rounded-xl bg-slate-50 dark:bg-slate-800/70 p-2.5">
+              <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Maks. siła</span>
+              <span id="metric-peak" class="text-xs sm:text-sm font-extrabold mt-0.5 block truncate">—</span>
+            </div>
+          </div>
+
+          <!-- Podgląd bieżącej klatki (live pod suwakiem) -->
+          <div class="rounded-xl bg-slate-100 dark:bg-slate-800/70 px-3 py-2 text-xs flex items-center justify-between gap-2">
+            <span class="text-slate-500 dark:text-slate-400 shrink-0">Bieżąca klatka:</span>
+            <span id="live-frame-readout" class="font-bold text-right truncate">Brak odczytu</span>
+          </div>
+        </div>
+
+        <!-- Karta 2: Lokalizacja GPS, Promień, Filtry i OCR zegara 8h -->
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold">📍 Punkt monitorowania (GPS)</h3>
+            <button id="gps-locate-btn" type="button" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 hover:bg-sky-200 dark:hover:bg-sky-900 text-xs font-bold transition cursor-pointer">
+              Moja lokalizacja
+            </button>
+          </div>
+
+          <!-- Pola szerokości i długości geograficznej -->
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label for="lat-input" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Szerokość (Lat °N)</label>
+              <input id="lat-input" type="number" step="0.0001" min="48.5" max="55.2" value="50.2863" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm font-mono font-bold focus:border-sky-500 focus:outline-none" />
+            </div>
+            <div>
+              <label for="lon-input" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Długość (Lon °E)</label>
+              <input id="lon-input" type="number" step="0.0001" min="13.8" max="24.5" value="19.1041" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs sm:text-sm font-mono font-bold focus:border-sky-500 focus:outline-none" />
+            </div>
+          </div>
+
+          <!-- Szybkie miasta -->
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-city="50.2863,19.1041,Sosnowiec" class="city-preset-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[11px] font-semibold transition cursor-pointer">Sosnowiec</button>
+            <button type="button" data-city="50.2649,19.0238,Katowice" class="city-preset-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[11px] font-semibold transition cursor-pointer">Katowice</button>
+            <button type="button" data-city="50.0647,19.9450,Kraków" class="city-preset-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[11px] font-semibold transition cursor-pointer">Kraków</button>
+            <button type="button" data-city="52.2297,21.0122,Warszawa" class="city-preset-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[11px] font-semibold transition cursor-pointer">Warszawa</button>
+            <button type="button" data-city="51.1079,17.0385,Wrocław" class="city-preset-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[11px] font-semibold transition cursor-pointer">Wrocław</button>
+            <button type="button" data-city="54.3520,18.6466,Gdańsk" class="city-preset-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[11px] font-semibold transition cursor-pointer">Gdańsk</button>
+            <button type="button" data-city="49.2992,19.9496,Zakopane" class="city-preset-btn px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-[11px] font-semibold transition cursor-pointer">Zakopane</button>
+          </div>
+
+          <!-- Promień wykrywania -->
+          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-bold">Promień wykrywania zbliżania się opadu</span>
+              <span id="radius-value-label" class="font-mono font-extrabold text-sky-600 dark:text-sky-400">25 km</span>
+            </div>
+            <input id="radius-slider" type="range" min="5" max="80" step="5" value="25" class="w-full accent-sky-600 cursor-pointer" />
+          </div>
+
+          <!-- Rodzaj opadów i próg czułości -->
+          <div class="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+            <div class="space-y-1.5">
+              <span class="font-bold block">Wykrywaj zjawiska:</span>
+              <div class="flex items-center gap-3">
+                <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input id="watch-rain-cb" type="checkbox" checked class="rounded text-sky-600" />
+                  <span>🌧️ Deszcz</span>
+                </label>
+                <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input id="watch-snow-cb" type="checkbox" checked class="rounded text-fuchsia-600" />
+                  <span>❄️ Śnieg</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="space-y-1">
+              <label for="min-intensity-select" class="font-bold block">Próg alertu:</label>
+              <select id="min-intensity-select" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-semibold">
+                <option value="1" selected>1+ (Każdy opad)</option>
+                <option value="2">2+ (Słaby i wyżej)</option>
+                <option value="4">4+ (Umiarkowany+)</option>
+                <option value="6">6+ (Silny / Ulewa)</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Sztywne 8h + OCR godziny startowej z klatki 0 -->
+          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="min-w-0">
+                <span class="font-bold text-slate-700 dark:text-slate-200 block">Czas startu z nagrania (OCR)</span>
+                <span id="ocr-status-text" class="text-[11px] text-slate-500 dark:text-slate-400 block truncate">Oczekiwanie na pierwszą klatkę...</span>
+              </div>
+              <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 text-[11px] font-extrabold border border-sky-200 dark:border-sky-800 shrink-0">
+                ⏱️ Sztywne 8h (480 min)
+              </span>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <canvas
+                id="ocr-preview-canvas"
+                width="200"
+                height="36"
+                class="h-[36px] w-[170px] rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-950 object-contain shrink-0"
+                title="Wycinek zegara z klatki 0 nagrania IMGW"
+              ></canvas>
+
+              <input
+                id="start-time-input"
+                type="time"
+                class="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs font-mono font-bold focus:border-sky-500 focus:outline-none"
+                title="Godzina startowa klatki 0 (można poprawić ręcznie)"
+              />
+
+              <button id="reocr-btn" type="button" class="px-2.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold transition cursor-pointer">
+                🔍 Odczytaj
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Karta 2.5: Powiadomienia w Chmurze (PWA + Supabase + Anty-Spam) -->
+        <div class="rounded-2xl border border-sky-200 dark:border-sky-900/70 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-extrabold flex items-center gap-1.5">
+                <span>☁️ Powiadomienia w Chmurze (Anty-Spam)</span>
+              </h3>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                Serwer skanuje IMGW za Ciebie · telefon odbiera tylko Push (~1 KB)
+              </p>
+            </div>
+            <span id="cloud-sync-badge" class="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full border bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700">
+              <span id="cloud-sync-dot" class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+              <span id="cloud-sync-text">Nieaktywne</span>
+            </span>
+          </div>
+
+          <!-- Główne sterowanie subskrypcją Push w chmurze -->
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="enable-cloud-push-btn" type="button" class="flex-1 min-w-[170px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer">
+              🔔 Włącz Alerty w Chmurze
+            </button>
+            <button id="sync-cloud-btn" type="button" class="hidden inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+              💾 Zapisz teraz
+            </button>
+            <button id="disable-cloud-push-btn" type="button" class="hidden inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/50 text-red-700 dark:text-red-300 text-xs font-bold transition cursor-pointer">
+              Wyłącz
+            </button>
+          </div>
+
+          <!-- Ustawienia anty-spamowe -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+            <div class="space-y-1">
+              <label for="alert-horizon-select" class="font-bold block text-slate-700 dark:text-slate-200">
+                Horyzont wyprzedzenia:
+              </label>
+              <select id="alert-horizon-select" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold">
+                <option value="60">1 godzina (tylko blisko)</option>
+                <option value="120">2 godziny</option>
+                <option value="180" selected>3 godziny (zalecane)</option>
+                <option value="240">4 godziny</option>
+                <option value="480">Pełne 8 godzin</option>
+              </select>
+            </div>
+
+            <div class="space-y-1">
+              <label for="alert-cooldown-select" class="font-bold block text-slate-700 dark:text-slate-200">
+                Powtarzanie (Cooldown):
+              </label>
+              <select id="alert-cooldown-select" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold">
+                <option value="0" selected>Raz na falę opadów (0 spamu)</option>
+                <option value="60">Maks. co 1 godzinę</option>
+                <option value="120">Maks. co 2 godziny</option>
+                <option value="240">Maks. co 4 godziny</option>
+              </select>
+            </div>
+
+            <div class="sm:col-span-2 space-y-1">
+              <label for="alert-final-select" class="font-bold block text-slate-700 dark:text-slate-200">
+                Dodatkowe przypomnienie „za chwilę spadnie”:
+              </label>
+              <select id="alert-final-select" class="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold">
+                <option value="0">Wyłączone</option>
+                <option value="15">15 minut przed opadem</option>
+                <option value="20" selected>20 minut przed opadem (zalecane)</option>
+                <option value="30">30 minut przed opadem</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Cisza nocna i wyjątek burzowy -->
+          <div class="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/70 p-3 space-y-2.5 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="inline-flex items-center gap-2 font-bold cursor-pointer">
+                <input id="quiet-enabled-cb" type="checkbox" checked class="rounded text-sky-600" />
+                <span>🌙 Cisza nocna</span>
+              </label>
+              <div id="quiet-hours-controls" class="flex items-center gap-1.5">
+                <select id="quiet-start-select" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-mono font-bold">
+                  <option value="0">00:00</option>
+                  <option value="1">01:00</option>
+                  <option value="2">02:00</option>
+                  <option value="3">03:00</option>
+                  <option value="4">04:00</option>
+                  <option value="5">05:00</option>
+                  <option value="6">06:00</option>
+                  <option value="7">07:00</option>
+                  <option value="8">08:00</option>
+                  <option value="9">09:00</option>
+                  <option value="10">10:00</option>
+                  <option value="11">11:00</option>
+                  <option value="12">12:00</option>
+                  <option value="13">13:00</option>
+                  <option value="14">14:00</option>
+                  <option value="15">15:00</option>
+                  <option value="16">16:00</option>
+                  <option value="17">17:00</option>
+                  <option value="18">18:00</option>
+                  <option value="19">19:00</option>
+                  <option value="20">20:00</option>
+                  <option value="21">21:00</option>
+                  <option value="22" selected>22:00</option>
+                  <option value="23">23:00</option>
+                </select>
+                <span class="text-slate-400 font-bold">→</span>
+                <select id="quiet-end-select" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-xs font-mono font-bold">
+                  <option value="0">00:00</option>
+                  <option value="1">01:00</option>
+                  <option value="2">02:00</option>
+                  <option value="3">03:00</option>
+                  <option value="4">04:00</option>
+                  <option value="5">05:00</option>
+                  <option value="6">06:00</option>
+                  <option value="7" selected>07:00</option>
+                  <option value="8">08:00</option>
+                  <option value="9">09:00</option>
+                  <option value="10">10:00</option>
+                  <option value="11">11:00</option>
+                  <option value="12">12:00</option>
+                  <option value="13">13:00</option>
+                  <option value="14">14:00</option>
+                  <option value="15">15:00</option>
+                  <option value="16">16:00</option>
+                  <option value="17">17:00</option>
+                  <option value="18">18:00</option>
+                  <option value="19">19:00</option>
+                  <option value="20">20:00</option>
+                  <option value="21">21:00</option>
+                  <option value="22">22:00</option>
+                  <option value="23">23:00</option>
+                </select>
+              </div>
+            </div>
+
+            <label class="flex items-start gap-2 cursor-pointer text-[11px] text-slate-600 dark:text-slate-300">
+              <input id="override-storm-cb" type="checkbox" checked class="rounded text-red-600 mt-0.5" />
+              <span>⚡ Przebij ciszę nocną przy silnym deszczu / ulewie / śnieżycy (poziom 6+)</span>
+            </label>
+          </div>
+
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            💡 <strong>iPhone (iOS):</strong> Najpierw dodaj stronę do ekranu głównego (<em>Udostępnij → Do ekranu początkowego</em>), otwórz z ikony i dopiero włącz Alerty. Zmiany GPS, promienia i filtrów zapisują się w chmurze automatycznie.
+          </p>
+        </div>
+
+        <!-- Karta 3: Powiadomienia dźwiękowe i Push + Dziennik zdarzeń -->
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-extrabold">🔔 Alerty i Dziennik skanera</h3>
+            <div class="flex items-center gap-2">
+              <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                <input id="sound-enabled-cb" type="checkbox" checked class="rounded text-sky-600" />
+                <span>Dźwięk</span>
+              </label>
+              <button id="test-alert-btn" type="button" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold transition cursor-pointer">
+                Test alertu
+              </button>
+            </div>
+          </div>
+
+          <div id="log-list" class="max-h-44 overflow-y-auto space-y-1.5 text-xs pr-1">
+            <div class="text-slate-400 italic">Dziennik zdarzeń pusty...</div>
+          </div>
+        </div>
+
+      </section>
+    </div>
+  </main>
+
+  <!-- Stopka -->
+  <footer class="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 mt-6">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+      <p>
+        Źródło prognozy: <a href="https://modele.imgw.pl" target="_blank" rel="noopener noreferrer" class="font-semibold text-sky-600 dark:text-sky-400 hover:underline">IMGW-PIB · Model MERGE 1.0 km (dr Alan Mandal)</a>
+      </p>
+      <p>Kliknij dowolne miejsce na mapie, aby ustawić punkt monitorowania GPS</p>
+    </div>
+  </footer>
+
+  <!-- ======================================================================= -->
+  <!-- PEŁNY, SAMODZIELNY SKRYPT APLIKACJI                                     -->
+  <!-- ======================================================================= -->
+  <script>
+    'use strict';
+
+    /* =========================================================================
+     * 1. KONFIGURACJA MODELU IMGW MERGE 1.0 KM (DR ALAN MANDAL)
+     * ========================================================================= */
+
+    // =========================================================================
+    // KONFIGURACJA CHMURY PWA (UZUPEŁNIJ 3 WARTOŚCI PO KONFIGURACJI SUPABASE/VAPID)
+    // =========================================================================
+    const CLOUD_CONFIG = {
+      VAPID_PUBLIC_KEY: 'WKLEJ_SWOJ_VAPID_PUBLIC_KEY',
+      SUPABASE_URL: 'https://TWOJ_PROJEKT.supabase.co',
+      SUPABASE_ANON_KEY: 'WKLEJ_SWOJ_SUPABASE_ANON_KEY',
+    };
+
+    const IMGW_MERGE_URL = 'https://modele.imgw.pl/wp-content/uploads/production/prognozy_wideo/merge/MERGE.mp4';
+
+    // Sztywny horyzont prognozy modelu MERGE 1.0 km = 8 godzin (480 minut, 49 kroków co 10 minut)
+    const FORECAST_HORIZON_MIN = 480;
+    const SCAN_STEPS = 49;
+
+    // Publiczne bramki CORS uruchamiane równolegle w wyścigu (w tym dekoder Base64 -> MP4 z allorigins/get)
+    const PUBLIC_CORS_PROXIES = [
+      { name: 'cors.lol',        kind: 'binary',          build: (u) => `https://api.cors.lol/?url=${encodeURIComponent(u)}` },
+      { name: 'allorigins/get',  kind: 'allorigins_json', build: (u) => `https://api.allorigins.win/get?url=${encodeURIComponent(u)}` },
+      { name: 'corsfix.com',     kind: 'binary',          build: (u) => `https://proxy.corsfix.com/?${u}` },
+      { name: 'corsmirror.com',  kind: 'binary',          build: (u) => `https://corsmirror.com/v1?url=${encodeURIComponent(u)}` },
+      { name: 'corsproxy.org',   kind: 'binary',          build: (u) => `https://corsproxy.org/?url=${encodeURIComponent(u)}` },
+      { name: 'allorigins/raw',  kind: 'binary',          build: (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}` },
+    ];
+
+    // Gotowy kod darmowego Cloudflare Workera do 100% niezależnego obejścia CORS 24/7
+    const CLOUDFLARE_WORKER_SNIPPET = [
+      'export default {',
+      '  async fetch(request) {',
+      '    const url = new URL(request.url).searchParams.get("url") ||',
+      '      "https://modele.imgw.pl/wp-content/uploads/production/prognozy_wideo/merge/MERGE.mp4";',
+      '    const resp = await fetch(url, { cf: { cacheTtl: 180 } });',
+      '    const headers = new Headers(resp.headers);',
+      '    headers.set("Access-Control-Allow-Origin", "*");',
+      '    headers.set("Cache-Control", "public, max-age=180");',
+      '    return new Response(resp.body, { status: resp.status, headers });',
+      '  }',
+      '};',
+    ].join('\n');
+
+    // 21 punktów kontrolnych miast na mapie MERGE 1.0 km (znormalizowane współrzędne 0..1)
+    const CITY_CONTROL_POINTS = [
+      { name: 'Gdańsk',      lat: 54.3520, lon: 18.6466, nx: 0.460, ny: 0.233 },
+      { name: 'Koszalin',    lat: 54.1941, lon: 16.1715, nx: 0.264, ny: 0.246 },
+      { name: 'Olsztyn',     lat: 53.7784, lon: 20.4801, nx: 0.601, ny: 0.263 },
+      { name: 'Suwałki',     lat: 54.1115, lon: 22.9308, nx: 0.799, ny: 0.227 },
+      { name: 'Szczecin',    lat: 53.4285, lon: 14.5528, nx: 0.135, ny: 0.314 },
+      { name: 'Bydgoszcz',   lat: 53.1235, lon: 18.0084, nx: 0.409, ny: 0.354 },
+      { name: 'Toruń',       lat: 53.0138, lon: 18.5984, nx: 0.456, ny: 0.367 },
+      { name: 'Białystok',   lat: 53.1325, lon: 23.1688, nx: 0.818, ny: 0.343 },
+      { name: 'Gorzów',      lat: 52.7325, lon: 15.2369, nx: 0.189, ny: 0.400 },
+      { name: 'Poznań',      lat: 52.4064, lon: 16.9252, nx: 0.323, ny: 0.445 },
+      { name: 'Warszawa',    lat: 52.2297, lon: 21.0122, nx: 0.646, ny: 0.467 },
+      { name: 'Zielona G.',  lat: 51.9356, lon: 15.5062, nx: 0.212, ny: 0.506 },
+      { name: 'Łódź',        lat: 51.7592, lon: 19.4560, nx: 0.523, ny: 0.527 },
+      { name: 'Lublin',      lat: 51.2465, lon: 22.5684, nx: 0.768, ny: 0.592 },
+      { name: 'Wrocław',     lat: 51.1079, lon: 17.0385, nx: 0.333, ny: 0.614 },
+      { name: 'Kielce',      lat: 50.8661, lon: 20.6286, nx: 0.616, ny: 0.644 },
+      { name: 'Opole',       lat: 50.6751, lon: 17.9213, nx: 0.403, ny: 0.669 },
+      { name: 'Katowice',    lat: 50.2649, lon: 19.0238, nx: 0.490, ny: 0.722 },
+      { name: 'Kraków',      lat: 50.0647, lon: 19.9450, nx: 0.563, ny: 0.747 },
+      { name: 'Rzeszów',     lat: 50.0412, lon: 21.9991, nx: 0.726, ny: 0.750 },
+      { name: 'Zakopane',    lat: 49.2992, lon: 19.9496, nx: 0.563, ny: 0.844 },
+    ];
+
+    // Przybliżony kontur Polski (tylko do rysowania tła w Symulatorze Testowym)
+    const POLAND_OUTLINE_GEO = [
+      [53.92, 14.24], [54.45, 16.40], [54.83, 18.30], [54.35, 19.65], [54.40, 22.79],
+      [53.85, 23.55], [52.68, 23.90], [51.50, 23.62], [50.85, 24.14], [49.90, 23.15],
+      [49.02, 22.85], [49.30, 21.10], [49.18, 20.05], [49.45, 18.85], [49.95, 18.15],
+      [50.30, 17.05], [50.85, 15.05], [51.90, 14.70], [52.85, 14.12], [53.92, 14.24],
+    ];
+
+    // Paleta kolorów dr Alana Mandala (Śnieg: 6 stopni, Deszcz: 9 stopni)
+    const SNOW_PALETTE = [
+      { level: 1, label: 'Bardzo słaby śnieg', rgb: [244, 216, 238], hex: '#f4d8ee' },
+      { level: 2, label: 'Słaby śnieg',        rgb: [223, 178, 217], hex: '#dfb2d9' },
+      { level: 3, label: 'Umiarkowany śnieg',  rgb: [201, 138, 195], hex: '#c98ac3' },
+      { level: 4, label: 'Dość silny śnieg',   rgb: [176, 97, 172],  hex: '#b061ac' },
+      { level: 5, label: 'Silny śnieg',        rgb: [148, 57, 149],  hex: '#943995' },
+      { level: 6, label: 'Śnieżyca',           rgb: [114, 22, 122],  hex: '#72167a' },
+    ];
+
+    const RAIN_PALETTE = [
+      { level: 1, label: 'Mżawka / słaby deszcz', rgb: [24, 178, 245], hex: '#18b2f5' },
+      { level: 2, label: 'Słaby deszcz',          rgb: [22, 135, 240], hex: '#1687f0' },
+      { level: 3, label: 'Deszcz',                rgb: [20, 92, 235],  hex: '#145ceb' },
+      { level: 4, label: 'Umiarkowany deszcz',    rgb: [16, 48, 224],  hex: '#1030e0' },
+      { level: 5, label: 'Silniejszy deszcz',     rgb: [245, 198, 20], hex: '#f5c614' },
+      { level: 6, label: 'Silny deszcz',          rgb: [242, 128, 15], hex: '#f2800f' },
+      { level: 7, label: 'Bardzo silny deszcz',   rgb: [220, 42, 15],  hex: '#dc2a0f' },
+      { level: 8, label: 'Ulewa',                 rgb: [162, 18, 12],  hex: '#a2120c' },
+      { level: 9, label: 'Nawałnica / Burza',     rgb: [102, 52, 18],  hex: '#663412' },
+    ];
+
+    /* =========================================================================
+     * 2. GEOREFERENCJA (TRANSFORMACJA AFINICZNA 21 PUNKTÓW KONTROLNYCH)
+     * ========================================================================= */
+
+    function solve3x3(A, b) {
+      const M = A.map((row, i) => [...row, b[i]]);
+      for (let col = 0; col < 3; col++) {
+        let maxRow = col;
+        for (let r = col + 1; r < 3; r++) {
+          if (Math.abs(M[r][col]) > Math.abs(M[maxRow][col])) maxRow = r;
+        }
+        [M[col], M[maxRow]] = [M[maxRow], M[col]];
+        const pivot = M[col][col];
+        if (Math.abs(pivot) < 1e-12) return [0, 0, 0];
+        for (let j = col; j < 4; j++) M[col][j] /= pivot;
+        for (let r = 0; r < 3; r++) {
+          if (r === col) continue;
+          const factor = M[r][col];
+          for (let j = col; j < 4; j++) M[r][j] -= factor * M[col][j];
+        }
+      }
+      return [M[0][3], M[1][3], M[2][3]];
+    }
+
+    function fitAffineTransform(points) {
+      let s1 = 0, sLon = 0, sLat = 0, sLon2 = 0, sLat2 = 0, sLonLat = 0;
+      let sNx = 0, sNxLon = 0, sNxLat = 0;
+      let sNy = 0, sNyLon = 0, sNyLat = 0;
+
+      for (const p of points) {
+        s1 += 1;
+        sLon += p.lon;
+        sLat += p.lat;
+        sLon2 += p.lon * p.lon;
+        sLat2 += p.lat * p.lat;
+        sLonLat += p.lon * p.lat;
+
+        sNx += p.nx;
+        sNxLon += p.nx * p.lon;
+        sNxLat += p.nx * p.lat;
+
+        sNy += p.ny;
+        sNyLon += p.ny * p.lon;
+        sNyLat += p.ny * p.lat;
+      }
+
+      const A = [
+        [s1, sLon, sLat],
+        [sLon, sLon2, sLonLat],
+        [sLat, sLonLat, sLat2],
+      ];
+
+      const [a0, a1, a2] = solve3x3(A, [sNx, sNxLon, sNxLat]);
+      const [b0, b1, b2] = solve3x3(A, [sNy, sNyLon, sNyLat]);
+      const det = a1 * b2 - a2 * b1;
+
+      return { a0, a1, a2, b0, b1, b2, det };
+    }
+
+    const AFFINE = fitAffineTransform(CITY_CONTROL_POINTS);
+
+    function latLonToNorm(lat, lon) {
+      const nx = AFFINE.a0 + AFFINE.a1 * lon + AFFINE.a2 * lat + state.calOffsetX / 900;
+      const ny = AFFINE.b0 + AFFINE.b1 * lon + AFFINE.b2 * lat + state.calOffsetY / 900;
+      return { nx, ny };
+    }
+
+    function normToLatLon(nx, ny) {
+      const adjNx = nx - state.calOffsetX / 900 - AFFINE.a0;
+      const adjNy = ny - state.calOffsetY / 900 - AFFINE.b0;
+      const lon = (adjNx * AFFINE.b2 - adjNy * AFFINE.a2) / AFFINE.det;
+      const lat = (AFFINE.a1 * adjNy - AFFINE.b1 * adjNx) / AFFINE.det;
+      return { lat, lon };
+    }
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = ((lat2 - lat1) * Math.PI) / 180;
+      const dLon = ((lon2 - lon1) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((lat1 * Math.PI) / 180) *
+          Math.cos((lat2 * Math.PI) / 180) *
+          Math.sin(dLon / 2) *
+          Math.sin(dLon / 2);
+      return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function getCompassBearing(dx, dy) {
+      if (dx === 0 && dy === 0) return 'NAD TOBĄ';
+      // W układzie canvasa oś Y rośnie w dół (południe), więc północ to dy < 0
+      const angleDeg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+      const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+      return dirs[Math.round(angleDeg / 45) % 8];
+    }
+
+    /* =========================================================================
+     * 3. STAN APLIKACJI I REFERENCJE DOM
+     * ========================================================================= */
+
+    const state = {
+      mode: 'standby', // 'standby' | 'live_cors' | 'proxy_blob' | 'local_file' | 'live_view_only' | 'simulator'
+      pixelAccess: false,
+      localObjectUrl: null,
+      loadSeq: 0,
+      proxyUrl: '',
+      // Domyślna lokalizacja: Sosnowiec
+      lat: 50.2863,
+      lon: 19.1041,
+      locationLabel: 'Sosnowiec',
+      radiusKm: 25,
+      watchRain: true,
+      watchSnow: true,
+      minIntensity: 1,
+      horizonMin: FORECAST_HORIZON_MIN,
+      // Czas startowy prognozy odczytany przez OCR z klatki 0
+      forecastStart: null, // { hours, minutes, dateStr, source }
+      ocrBusy: false,
+      // Kalibracja i warstwy
+      calOffsetX: 0,
+      calOffsetY: 0,
+      showCities: false,
+      showRadius: true,
+      // Odtwarzacz i symulator
+      isPlaying: true,
+      playbackSpeed: 1.0,
+      simProgress: 0,
+      simDurationSec: 12,
+      simLastTick: 0,
+      simStartClock: { hours: 22, minutes: 20, dayLabel: 'Symulacja' },
+      // Wyniki skanowania 8h
+      scanning: false,
+      scanResults: [],
+      lastLiveFrameResult: null,
+      // Alerty i strażnik
+      soundEnabled: true,
+      watchdogActive: false,
+      watchdogTimer: null,
+      lastAlertSignature: '',
+      // Ustawienia powiadomień w chmurze (anty-spam)
+      alertHorizonMin: 180,
+      cooldownMin: 0,
+      finalWarningMin: 20,
+      quietEnabled: true,
+      quietStart: 22,
+      quietEnd: 7,
+      overrideStorm: true,
+      cloudPushActive: false,
+      pushSubscription: null,
+      deferredInstallPrompt: null,
+      cloudSyncTimer: null,
+      logs: [],
+    };
+
+    const el = {
+      video: document.getElementById('merge-video'),
+      simCanvas: document.getElementById('sim-canvas'),
+      overlayCanvas: document.getElementById('overlay-canvas'),
+      dropZone: document.getElementById('radar-drop-zone'),
+      dropOverlay: document.getElementById('drop-overlay'),
+      scanOverlay: document.getElementById('scan-overlay'),
+      scanProgressText: document.getElementById('scan-progress-text'),
+      scanProgressBar: document.getElementById('scan-progress-bar'),
+      corsBanner: document.getElementById('cors-banner'),
+      corsDiagList: document.getElementById('cors-diag-list'),
+      bannerRetryBypassBtn: document.getElementById('banner-retry-bypass-btn'),
+      bannerSimBtn: document.getElementById('banner-sim-btn'),
+      sourceModeBadge: document.getElementById('source-mode-badge'),
+      sourceModeDot: document.getElementById('source-mode-dot'),
+      sourceModeText: document.getElementById('source-mode-text'),
+      watchdogBtn: document.getElementById('watchdog-btn'),
+      watchdogDot: document.getElementById('watchdog-dot'),
+      pushPermBtn: document.getElementById('push-perm-btn'),
+      pushPermLabel: document.getElementById('push-perm-label'),
+      themeToggleBtn: document.getElementById('theme-toggle-btn'),
+      loadImgwLiveBtn: document.getElementById('load-imgw-live-btn'),
+      mp4FileInput: document.getElementById('mp4-file-input'),
+      startSimBtn: document.getElementById('start-sim-btn'),
+      scanAllBtn: document.getElementById('scan-all-btn'),
+      playPauseBtn: document.getElementById('play-pause-btn'),
+      playPauseLabel: document.getElementById('play-pause-label'),
+      stepPrevBtn: document.getElementById('step-prev-btn'),
+      stepNextBtn: document.getElementById('step-next-btn'),
+      speedSelect: document.getElementById('speed-select'),
+      forecastRangeLabel: document.getElementById('forecast-range-label'),
+      frameTimeLabel: document.getElementById('frame-time-label'),
+      timelineSlider: document.getElementById('timeline-slider'),
+      timelineSummary: document.getElementById('timeline-summary'),
+      timelineBars: document.getElementById('timeline-bars'),
+      proxyInput: document.getElementById('proxy-input'),
+      loadProxyBtn: document.getElementById('load-proxy-btn'),
+      copyWorkerBtn: document.getElementById('copy-worker-btn'),
+      showCitiesCb: document.getElementById('show-cities-cb'),
+      showRadiusCb: document.getElementById('show-radius-cb'),
+      calXSlider: document.getElementById('cal-x-slider'),
+      calYSlider: document.getElementById('cal-y-slider'),
+      calXVal: document.getElementById('cal-x-val'),
+      calYVal: document.getElementById('cal-y-val'),
+      resetCalBtn: document.getElementById('reset-cal-btn'),
+      verdictCard: document.getElementById('verdict-card'),
+      verdictIcon: document.getElementById('verdict-icon'),
+      verdictTitle: document.getElementById('verdict-title'),
+      verdictDesc: document.getElementById('verdict-desc'),
+      metricEta: document.getElementById('metric-eta'),
+      metricDist: document.getElementById('metric-dist'),
+      metricPeak: document.getElementById('metric-peak'),
+      liveFrameReadout: document.getElementById('live-frame-readout'),
+      gpsLocateBtn: document.getElementById('gps-locate-btn'),
+      latInput: document.getElementById('lat-input'),
+      lonInput: document.getElementById('lon-input'),
+      radiusSlider: document.getElementById('radius-slider'),
+      radiusValueLabel: document.getElementById('radius-value-label'),
+      watchRainCb: document.getElementById('watch-rain-cb'),
+      watchSnowCb: document.getElementById('watch-snow-cb'),
+      minIntensitySelect: document.getElementById('min-intensity-select'),
+      ocrPreviewCanvas: document.getElementById('ocr-preview-canvas'),
+      ocrStatusText: document.getElementById('ocr-status-text'),
+      startTimeInput: document.getElementById('start-time-input'),
+      reocrBtn: document.getElementById('reocr-btn'),
+      soundEnabledCb: document.getElementById('sound-enabled-cb'),
+      testAlertBtn: document.getElementById('test-alert-btn'),
+      logList: document.getElementById('log-list'),
+      // Nowe elementy PWA, trybu 0 MB i chmury Supabase
+      pwaInstallBtn: document.getElementById('pwa-install-btn'),
+      standbyBar: document.getElementById('standby-bar'),
+      standbyLoadLiveBtn: document.getElementById('standby-load-live-btn'),
+      standbySimBtn: document.getElementById('standby-sim-btn'),
+      cloudSyncBadge: document.getElementById('cloud-sync-badge'),
+      cloudSyncDot: document.getElementById('cloud-sync-dot'),
+      cloudSyncText: document.getElementById('cloud-sync-text'),
+      enableCloudPushBtn: document.getElementById('enable-cloud-push-btn'),
+      syncCloudBtn: document.getElementById('sync-cloud-btn'),
+      disableCloudPushBtn: document.getElementById('disable-cloud-push-btn'),
+      alertHorizonSelect: document.getElementById('alert-horizon-select'),
+      alertCooldownSelect: document.getElementById('alert-cooldown-select'),
+      alertFinalSelect: document.getElementById('alert-final-select'),
+      quietEnabledCb: document.getElementById('quiet-enabled-cb'),
+      quietHoursControls: document.getElementById('quiet-hours-controls'),
+      quietStartSelect: document.getElementById('quiet-start-select'),
+      quietEndSelect: document.getElementById('quiet-end-select'),
+      overrideStormCb: document.getElementById('override-storm-cb'),
+    };
+
+    // Ukryty bufor analizy pikseli (600x600 dla wysokiej szybkości i dokładności 1 km)
+    const analysisCanvas = document.createElement('canvas');
+    analysisCanvas.width = 600;
+    analysisCanvas.height = 600;
+    const analysisCtx = analysisCanvas.getContext('2d', { willReadFrequently: true });
+
+    const overlayCtx = el.overlayCanvas.getContext('2d');
+    const simCtx = el.simCanvas.getContext('2d');
+    const ocrPreviewCtx = el.ocrPreviewCanvas.getContext('2d');
+
+    /* =========================================================================
+     * 4. POMOCNICZE UI: TOASTY, LOGI, FORMATOWANIE CZASU 8H
+     * ========================================================================= */
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const div = document.createElement('div');
+      const style =
+        type === 'error'
+          ? 'bg-red-600 text-white'
+          : type === 'success'
+            ? 'bg-emerald-600 text-white'
+            : type === 'warn'
+              ? 'bg-amber-600 text-white'
+              : 'bg-slate-900 dark:bg-slate-800 text-white border border-slate-700';
+
+      div.className = `pointer-events-auto rounded-xl px-4 py-3 text-xs font-semibold shadow-lg transition-all duration-300 ${style}`;
+      div.textContent = message;
+      container.appendChild(div);
+
+      setTimeout(() => {
+        div.style.opacity = '0';
+        div.style.transform = 'translateY(8px)';
+        setTimeout(() => div.remove(), 300);
+      }, 3600);
+    }
+
+    function addLog(message, tone = 'info') {
+      const now = new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      state.logs.unshift({ time: now, message, tone });
+      if (state.logs.length > 35) state.logs.pop();
+
+      el.logList.innerHTML = state.logs
+        .map((entry) => {
+          const color =
+            entry.tone === 'alert'
+              ? 'text-red-600 dark:text-red-400 font-semibold'
+              : entry.tone === 'ok'
+                ? 'text-emerald-600 dark:text-emerald-400'
+                : entry.tone === 'warn'
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-slate-600 dark:text-slate-300';
+          return `<div class="flex gap-2 items-start leading-snug"><span class="font-mono text-[10px] text-slate-400 shrink-0 mt-0.5">${entry.time}</span><span class="${color}">${entry.message}</span></div>`;
+        })
+        .join('');
+    }
+
+    function setSourceBadge(text, color = 'sky') {
+      el.sourceModeText.textContent = text;
+      const styles = {
+        sky: 'bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800',
+        emerald: 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+        amber: 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+        fuchsia: 'bg-fuchsia-100 dark:bg-fuchsia-950 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-200 dark:border-fuchsia-800',
+      };
+      const dotStyles = {
+        sky: 'bg-sky-500 animate-pulse',
+        emerald: 'bg-emerald-500',
+        amber: 'bg-amber-500 animate-pulse',
+        fuchsia: 'bg-fuchsia-500',
+      };
+      el.sourceModeBadge.className = `inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${styles[color] || styles.sky}`;
+      el.sourceModeDot.className = `w-1.5 h-1.5 rounded-full ${dotStyles[color] || dotStyles.sky}`;
+    }
+
+    function pad2(n) {
+      return String(n).padStart(2, '0');
+    }
+
+    function formatClockOffset(offsetMin) {
+      if (!state.forecastStart) return null;
+      const total = (state.forecastStart.hours * 60 + state.forecastStart.minutes + Math.round(offsetMin)) % 1440;
+      const wrapped = (total + 1440) % 1440;
+      const hh = Math.floor(wrapped / 60);
+      const mm = wrapped % 60;
+      return `${pad2(hh)}:${pad2(mm)}`;
+    }
+
+    function updateForecastRangeLabel() {
+      if (!state.forecastStart) {
+        el.forecastRangeLabel.textContent = '(--:-- → --:--)';
+        return;
+      }
+      const startStr = formatClockOffset(0);
+      const endStr = formatClockOffset(FORECAST_HORIZON_MIN);
+      el.forecastRangeLabel.textContent = `(${startStr} → ${endStr})`;
+      el.startTimeInput.value = startStr;
+    }
+
+    function formatEtaHuman(offsetMin) {
+      const rounded = Math.round(offsetMin);
+      const clock = formatClockOffset(rounded);
+      if (rounded <= 5) return clock ? `TERAZ (${clock})` : 'TERAZ';
+      const h = Math.floor(rounded / 60);
+      const m = rounded % 60;
+      const rel = h > 0 ? (m > 0 ? `+${h}h ${m}m` : `+${h}h`) : `+${m}m`;
+      return clock ? `${clock} (${rel})` : rel;
+    }
+
+    /* =========================================================================
+     * 5. KLASYFIKATOR PIKSELI PALETY DR ALANA MANDALA (ŚNIEG VS DESZCZ)
+     * ========================================================================= */
+
+    function isInsideUiMask(nx, ny) {
+      // Logo IMGW w lewym górnym rogu
+      if (nx < 0.36 && ny < 0.145) return true;
+      // Zegar w prawym górnym rogu
+      if (nx > 0.56 && ny < 0.135) return true;
+      // Legenda Śnieg/Deszcz w lewym dolnym rogu
+      if (nx < 0.46 && ny > 0.765) return true;
+      // Pasek dolny i opis boczny NASA
+      if (ny > 0.95 || nx < 0.025) return true;
+      return false;
+    }
+
+    function classifyMergePixel(r, g, b) {
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const delta = max - min;
+
+      // Odrzuć czarne tło, ciemne morze i neutralne szarości/biel napisów miast
+      if (max < 55 || delta < 14) return null;
+
+      // Odrzuć zielony podkład Polski (dominujący kanał G)
+      if (g > r + 4 && g > b + 4) return null;
+
+      let bestMatch = null;
+      let bestDistSq = Infinity;
+
+      // Sprawdź paletę Śniegu (różowy / fioletowy / purpurowy -> R i B wyraźnie większe od G)
+      if (r > g + 9 && b > g + 5) {
+        for (const p of SNOW_PALETTE) {
+          const dr = r - p.rgb[0];
+          const dg = g - p.rgb[1];
+          const db = b - p.rgb[2];
+          const distSq = dr * dr + dg * dg + db * db;
+          const maxAllowed = p.level === 1 ? 34 * 34 : 46 * 46;
+          if (distSq < maxAllowed && distSq < bestDistSq) {
+            bestDistSq = distSq;
+            bestMatch = { type: 'snow', level: p.level, label: p.label, hex: p.hex };
+          }
+        }
+      }
+
+      // Sprawdź paletę Deszczu (cyjan/niebieski oraz żółty/pomarańcz/czerwień/brąz)
+      for (const p of RAIN_PALETTE) {
+        // Dla brązu (poziom 9) wymagaj wyraźnej ciepłej dominanty czerwieni
+        if (p.level === 9 && !(r > g + 18 && r > b + 28)) continue;
+        // Dla niebieskich (poziomy 1..4) wymagaj przewagi B nad R
+        if (p.level <= 4 && !(b > r + 25)) continue;
+        // Dla żółto-czerwonych (poziomy 5..8) wymagaj przewagi R nad B
+        if (p.level >= 5 && p.level <= 8 && !(r > b + 45)) continue;
+
+        const dr = r - p.rgb[0];
+        const dg = g - p.rgb[1];
+        const db = b - p.rgb[2];
+        const distSq = dr * dr + dg * dg + db * db;
+        const maxAllowed = p.level === 9 ? 36 * 36 : 48 * 48;
+        if (distSq < maxAllowed && distSq < bestDistSq) {
+          bestDistSq = distSq;
+          bestMatch = { type: 'rain', level: p.level, label: p.label, hex: p.hex };
+        }
+      }
+
+      return bestMatch;
+    }
+
+    /** Rysuje bieżącą klatkę aktywnego źródła (wideo lub symulator) na ukryty canvas analizy */
+    function drawActiveSourceToAnalysisCanvas() {
+      const W = analysisCanvas.width;
+      const H = analysisCanvas.height;
+      analysisCtx.clearRect(0, 0, W, H);
+
+      try {
+        if (state.mode === 'simulator') {
+          analysisCtx.drawImage(el.simCanvas, 0, 0, W, H);
+          return true;
+        }
+        if (el.video.readyState < 2 || el.video.videoWidth === 0) return false;
+        analysisCtx.drawImage(el.video, 0, 0, W, H);
+        // Szybki test odczytu piksela (wykrywa blokadę CORS / tainted canvas)
+        analysisCtx.getImageData(W >> 1, H >> 1, 1, 1);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    /** Analizuje okrąg o promieniu state.radiusKm wokół punktu (state.lat, state.lon) */
+    function analyzeCurrentFramePixels() {
+      if (!drawActiveSourceToAnalysisCanvas()) return null;
+
+      const W = analysisCanvas.width;
+      const H = analysisCanvas.height;
+      const center = latLonToNorm(state.lat, state.lon);
+      const cx = center.nx * W;
+      const cy = center.ny * H;
+
+      // Wyliczenie promienia w pikselach na podstawie rzeczywistej georeferencji
+      const pNorth = latLonToNorm(state.lat + state.radiusKm / 111.2, state.lon);
+      const pEast = latLonToNorm(
+        state.lat,
+        state.lon + state.radiusKm / (111.32 * Math.cos((state.lat * Math.PI) / 180))
+      );
+      const rxPx = Math.max(4, Math.hypot((pEast.nx - center.nx) * W, (pEast.ny - center.ny) * H));
+      const ryPx = Math.max(4, Math.hypot((pNorth.nx - center.nx) * W, (pNorth.ny - center.ny) * H));
+
+      const x0 = Math.max(0, Math.floor(cx - rxPx));
+      const y0 = Math.max(0, Math.floor(cy - ryPx));
+      const x1 = Math.min(W - 1, Math.ceil(cx + rxPx));
+      const y1 = Math.min(H - 1, Math.ceil(cy + ryPx));
+      const boxW = x1 - x0 + 1;
+      const boxH = y1 - y0 + 1;
+
+      if (boxW <= 0 || boxH <= 0) return null;
+
+      const imgData = analysisCtx.getImageData(x0, y0, boxW, boxH).data;
+
+      let totalInside = 0;
+      let hitCount = 0;
+      let rainHits = 0;
+      let snowHits = 0;
+      let maxLevel = 0;
+      let dominantType = null;
+      let dominantHex = '#38bdf8';
+      let dominantLabel = 'Brak opadów';
+      let nearestDistKm = Infinity;
+      let nearestNx = null;
+      let nearestNy = null;
+      let nearestBearing = '—';
+      let directOverhead = false;
+
+      // Skan co 2 piksele dla bardzo wysokiej szybkości (600x600 -> dokładność ~1.5 km)
+      const stride = 2;
+      for (let py = y0; py <= y1; py += stride) {
+        for (let px = x0; px <= x1; px += stride) {
+          const dxNorm = (px - cx) / rxPx;
+          const dyNorm = (py - cy) / ryPx;
+          const ellipDist = dxNorm * dxNorm + dyNorm * dyNorm;
+          if (ellipDist > 1.0) continue;
+
+          const nx = px / W;
+          const ny = py / H;
+          if (isInsideUiMask(nx, ny)) continue;
+
+          totalInside++;
+
+          const idx = ((py - y0) * boxW + (px - x0)) * 4;
+          const match = classifyMergePixel(imgData[idx], imgData[idx + 1], imgData[idx + 2]);
+          if (!match) continue;
+
+          // Uwzględnij filtry użytkownika (deszcz / śnieg / próg intensywności)
+          if (match.type === 'rain' && !state.watchRain) continue;
+          if (match.type === 'snow' && !state.watchSnow) continue;
+          if (match.level < state.minIntensity) continue;
+
+          hitCount++;
+          if (match.type === 'rain') rainHits++;
+          if (match.type === 'snow') snowHits++;
+
+          if (match.level > maxLevel) {
+            maxLevel = match.level;
+            dominantType = match.type;
+            dominantHex = match.hex;
+            dominantLabel = match.label;
+          }
+
+          const geo = normToLatLon(nx, ny);
+          const dKm = haversineKm(state.lat, state.lon, geo.lat, geo.lon);
+          if (dKm < nearestDistKm) {
+            nearestDistKm = dKm;
+            nearestNx = nx;
+            nearestNy = ny;
+            nearestBearing = dKm < 4 ? 'NAD TOBĄ' : getCompassBearing(px - cx, py - cy);
+          }
+          if (dKm <= 5) {
+            directOverhead = true;
+          }
+        }
+      }
+
+      // Filtr szumu (wymaga co najmniej 3 pasujących pikseli)
+      const detected = hitCount >= 3;
+      const coveragePct = totalInside > 0 ? Math.min(100, Math.round((hitCount / totalInside) * 100)) : 0;
+
+      if (!detected) {
+        return {
+          detected: false,
+          type: null,
+          maxLevel: 0,
+          label: 'Brak opadów',
+          hex: '#10b981',
+          coveragePct: 0,
+          nearestDistKm: null,
+          nearestBearing: '—',
+          nearestNx: null,
+          nearestNy: null,
+          directOverhead: false,
+          rainHits: 0,
+          snowHits: 0,
+        };
+      }
+
+      // Jeśli oba typy są obecne, oznacz mieszany, zachowując typ o większej liczbie pikseli
+      const finalType =
+        rainHits > 0 && snowHits > 0
+          ? snowHits >= rainHits
+            ? 'snow'
+            : 'rain'
+          : dominantType;
+
+      return {
+        detected: true,
+        type: finalType,
+        mixed: rainHits >= 3 && snowHits >= 3,
+        maxLevel,
+        label: dominantLabel,
+        hex: dominantHex,
+        coveragePct,
+        nearestDistKm: Math.round(nearestDistKm),
+        nearestBearing,
+        nearestNx,
+        nearestNy,
+        directOverhead,
+        rainHits,
+        snowHits,
+      };
+    }
+
+    /* =========================================================================
+     * 6. AUTOMATYCZNY ODCZYT GODZINY STARTU Z KLATKI 0 (OCR TESSERACT.JS)
+     * ========================================================================= */
+
+    function parseTimeFromOcrText(rawText) {
+      if (!rawText) return null;
+      // Oczyszczenie typowych pomyłek OCR na cyfrach (O->0, I/l->1, S->5)
+      const cleaned = rawText
+        .replace(/[oO]/g, '0')
+        .replace(/[Il|]/g, '1')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      // Najpierw szukaj wzorca HH:MM
+      const matches = [...cleaned.matchAll(/\b([01]?\d|2[0-3])\s*[:.;]\s*([0-5]\d)\b/g)];
+      if (matches.length > 0) {
+        // Wybierz ostatnie dopasowanie (bo przed zegarem może być data 27.11)
+        for (let i = matches.length - 1; i >= 0; i--) {
+          const m = matches[i];
+          const sep = m[0].includes(':');
+          const hh = parseInt(m[1], 10);
+          const mm = parseInt(m[2], 10);
+          if (sep || i === matches.length - 1) {
+            return { hours: hh, minutes: mm };
+          }
+        }
+      }
+
+      // Awaryjnie: 4 złączone cyfry na końcu np. "2220"
+      const m4 = cleaned.match(/\b([01]\d|2[0-3])([0-5]\d)\b/);
+      if (m4) {
+        return { hours: parseInt(m4[1], 10), minutes: parseInt(m4[2], 10) };
+      }
+      return null;
+    }
+
+    /** Wyciąga z klatki 0 wycinek białego zegara i uruchamia OCR */
+    async function detectForecastStartTimeFromSource() {
+      if (state.ocrBusy) return;
+      state.ocrBusy = true;
+
+      // W trybie Symulatora znamy dokładną godzinę zegara na płótnie (i od razu rysujemy podgląd)
+      if (state.mode === 'simulator') {
+        const savedProg = state.simProgress;
+        renderSimulatorFrame(0);
+        drawActiveSourceToAnalysisCanvas();
+        drawOcrPreviewFromAnalysisCanvas();
+        renderSimulatorFrame(savedProg);
+
+        state.forecastStart = {
+          hours: state.simStartClock.hours,
+          minutes: state.simStartClock.minutes,
+          source: 'simulator',
+        };
+        updateForecastRangeLabel();
+        el.ocrStatusText.textContent = `Odczytano ze sceny testowej: ${formatClockOffset(0)} (+8h)`;
+        state.ocrBusy = false;
+        return;
+      }
+
+      if (!state.pixelAccess || el.video.readyState < 2) {
+        el.ocrStatusText.textContent = 'Brak dostępu do pikseli klatki 0 (wpisz godzinę ręcznie)';
+        state.ocrBusy = false;
+        return;
+      }
+
+      el.ocrStatusText.textContent = 'Odczytywanie zegara z klatki 0 (OCR)...';
+
+      try {
+        const wasPlaying = !el.video.paused;
+        const savedTime = el.video.currentTime;
+        el.video.pause();
+
+        await seekVideoSafe(0.05);
+        const ok = drawActiveSourceToAnalysisCanvas();
+
+        if (!ok) {
+          throw new Error('Nie można narysować klatki 0');
+        }
+
+        drawOcrPreviewFromAnalysisCanvas();
+
+        // Przygotuj powiększony, czarno-biały wycinek samej godziny (prawa część białej tabliczki)
+        const ocrCanvas = buildThresholdedClockCanvas(0.79, 0.048, 0.175, 0.068);
+
+        let parsed = null;
+        if (typeof Tesseract !== 'undefined') {
+          const res1 = await Tesseract.recognize(ocrCanvas, 'eng', {
+            tessedit_char_whitelist: '0123456789:',
+          });
+          parsed = parseTimeFromOcrText(res1 && res1.data ? res1.data.text : '');
+
+          // Jeśli wąski wycinek nie dał wyniku, zeskanuj całą białą tabliczkę w prawym górnym rogu
+          if (!parsed) {
+            const fullPillCanvas = buildThresholdedClockCanvas(0.575, 0.045, 0.39, 0.072);
+            const res2 = await Tesseract.recognize(fullPillCanvas, 'eng');
+            parsed = parseTimeFromOcrText(res2 && res2.data ? res2.data.text : '');
+          }
+        }
+
+        // Przywróć czas odtwarzania
+        await seekVideoSafe(savedTime);
+        if (wasPlaying && state.isPlaying) el.video.play().catch(() => {});
+
+        if (parsed) {
+          state.forecastStart = { hours: parsed.hours, minutes: parsed.minutes, source: 'ocr' };
+          updateForecastRangeLabel();
+          el.ocrStatusText.textContent = `Odczytano automatycznie z nagrania: ${formatClockOffset(0)} → ${formatClockOffset(FORECAST_HORIZON_MIN)}`;
+          addLog(`OCR odczytał godzinę startu prognozy z klatki 0: ${formatClockOffset(0)} (okno 8h do ${formatClockOffset(FORECAST_HORIZON_MIN)}).`, 'ok');
+        } else {
+          // Awaryjnie zaokrąglij bieżącą godzinę w dół do pełnych 10 minut
+          const now = new Date();
+          const mm = Math.floor(now.getMinutes() / 10) * 10;
+          state.forecastStart = { hours: now.getHours(), minutes: mm, source: 'fallback' };
+          updateForecastRangeLabel();
+          el.ocrStatusText.textContent = `Niepewny OCR — przyjęto ${formatClockOffset(0)} (możesz poprawić obok)`;
+          addLog(`OCR nie rozpoznał wyraźnie zegara — ustawiono ${formatClockOffset(0)} (możesz skorygować ręcznie).`, 'warn');
+        }
+      } catch (err) {
+        const now = new Date();
+        const mm = Math.floor(now.getMinutes() / 10) * 10;
+        state.forecastStart = { hours: now.getHours(), minutes: mm, source: 'fallback' };
+        updateForecastRangeLabel();
+        el.ocrStatusText.textContent = `Błąd OCR — ustawiono ${formatClockOffset(0)} (popraw ręcznie)`;
+        addLog(`Błąd OCR klatki 0 (${err.message}) — użyto godziny przybliżonej.`, 'warn');
+      } finally {
+        state.ocrBusy = false;
+        updateTimelineSliderLabel();
+      }
+    }
+
+    function drawOcrPreviewFromAnalysisCanvas() {
+      const W = analysisCanvas.width;
+      const H = analysisCanvas.height;
+      // Cała biała tabliczka zegara IMGW: x: 57.5%..96.5%, y: 4.5%..11.6%
+      const sx = Math.floor(W * 0.575);
+      const sy = Math.floor(H * 0.045);
+      const sw = Math.floor(W * 0.39);
+      const sh = Math.floor(H * 0.072);
+
+      ocrPreviewCtx.clearRect(0, 0, el.ocrPreviewCanvas.width, el.ocrPreviewCanvas.height);
+      ocrPreviewCtx.drawImage(
+        analysisCanvas,
+        sx, sy, sw, sh,
+        0, 0, el.ocrPreviewCanvas.width, el.ocrPreviewCanvas.height
+      );
+    }
+
+    function buildThresholdedClockCanvas(nx, ny, nw, nh) {
+      const W = analysisCanvas.width;
+      const H = analysisCanvas.height;
+      const sx = Math.floor(W * nx);
+      const sy = Math.floor(H * ny);
+      const sw = Math.max(10, Math.floor(W * nw));
+      const sh = Math.max(10, Math.floor(H * nh));
+
+      const scale = 3;
+      const c = document.createElement('canvas');
+      c.width = sw * scale;
+      c.height = sh * scale;
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(analysisCanvas, sx, sy, sw, sh, 0, 0, c.width, c.height);
+
+      // Binaryzacja (ciemny napis na białym tle -> wysoki kontrast dla Tesseracta)
+      const img = ctx.getImageData(0, 0, c.width, c.height);
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const v = lum < 155 ? 0 : 255;
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
+        d[i + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      return c;
+    }
+
+    /* =========================================================================
+     * 7. RÓWNOLEGŁE OBEJŚCIE CORS I ŁADOWANIE ŹRÓDEŁ WIDEO
+     * ========================================================================= */
+
+    async function isValidMp4Blob(blob) {
+      if (!blob || blob.size < 40000) return false;
+      try {
+        const header = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+        let ascii = '';
+        for (let i = 0; i < header.length; i++) {
+          ascii += String.fromCharCode(header[i]);
+        }
+        return (
+          ascii.includes('ftyp') ||
+          ascii.includes('moov') ||
+          ascii.includes('mdat') ||
+          ascii.includes('wide')
+        );
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function decodeAllOriginsJsonToMp4Blob(res) {
+      const json = await res.json();
+      if (!json || typeof json.contents !== 'string') {
+        throw new Error('brak pola contents');
+      }
+      const contents = json.contents;
+      const b64Idx = contents.indexOf('base64,');
+      if (b64Idx === -1) {
+        throw new Error('brak danych base64');
+      }
+      const b64 = contents.slice(b64Idx + 7).replace(/\s+/g, '');
+      const binStr = atob(b64);
+      const len = binStr.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: 'video/mp4' });
+    }
+
+    async function fetchMp4Candidate(cand, timeoutMs, externalSignal) {
+      const ctrl = new AbortController();
+      const onExternalAbort = () => ctrl.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) throw new Error('anulowano');
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+
+      try {
+        const res = await fetch(cand.url, { signal: ctrl.signal, cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        let blob;
+        if (cand.kind === 'allorigins_json') {
+          blob = await decodeAllOriginsJsonToMp4Blob(res);
+        } else {
+          const rawBlob = await res.blob();
+          if (rawBlob.type && rawBlob.type.includes('json')) {
+            const text = await rawBlob.text();
+            const parsed = JSON.parse(text);
+            const idx = (parsed.contents || '').indexOf('base64,');
+            if (idx === -1) throw new Error('JSON bez MP4');
+            const bin = atob(parsed.contents.slice(idx + 7).replace(/\s+/g, ''));
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            blob = new Blob([arr], { type: 'video/mp4' });
+          } else {
+            blob = new Blob([rawBlob], { type: 'video/mp4' });
+          }
+        }
+
+        if (!(await isValidMp4Blob(blob))) {
+          throw new Error(`niepoprawny MP4 (${Math.round(blob.size / 1024)} KB)`);
+        }
+        return { cand, blob };
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          throw new Error(externalSignal && externalSignal.aborted ? 'anulowano' : 'timeout');
+        }
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+
+    function raceMp4Candidates(candidates, timeoutMs = 22000) {
+      return new Promise((resolve) => {
+        const masterCtrl = new AbortController();
+        const diagnostics = [];
+        let settled = false;
+        let remaining = candidates.length;
+
+        if (remaining === 0) {
+          resolve({ winner: null, diagnostics });
+          return;
+        }
+
+        candidates.forEach((cand) => {
+          fetchMp4Candidate(cand, timeoutMs, masterCtrl.signal)
+            .then((result) => {
+              if (settled) return;
+              settled = true;
+              masterCtrl.abort();
+              diagnostics.push(`${cand.name}: OK (${(result.blob.size / 1024 / 1024).toFixed(2)} MB)`);
+              resolve({ winner: result, diagnostics });
+            })
+            .catch((err) => {
+              if (settled) return;
+              const reason = err && err.message ? err.message : 'błąd sieci/CORS';
+              diagnostics.push(`${cand.name}: ${reason}`);
+              remaining--;
+              if (remaining <= 0) {
+                settled = true;
+                resolve({ winner: null, diagnostics });
+              }
+            });
+        });
+      });
+    }
+
+    function tryCrossOriginVideoStream(streamUrl, timeoutMs = 9000) {
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = (ok) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          el.video.removeEventListener('loadeddata', onLoaded);
+          el.video.removeEventListener('error', onErr);
+          resolve(ok);
+        };
+
+        const onLoaded = () => finish(drawActiveSourceToAnalysisCanvas());
+        const onErr = () => finish(false);
+        const timer = setTimeout(() => finish(false), timeoutMs);
+
+        el.video.crossOrigin = 'anonymous';
+        el.video.addEventListener('loadeddata', onLoaded);
+        el.video.addEventListener('error', onErr);
+        el.video.src = streamUrl;
+        el.video.load();
+      });
+    }
+
+    function normalizeProxyPrefix(rawPrefix) {
+      let p = rawPrefix.trim();
+      if (!p) return '';
+      if (!p.includes('?') && !p.endsWith('/')) {
+        p += '/?url=';
+      } else if (p.endsWith('/') && !p.includes('?')) {
+        p += '?url=';
+      }
+      return p;
+    }
+
+    async function loadImgwLive() {
+      const myLoadId = ++state.loadSeq;
+      el.simCanvas.classList.add('hidden');
+      el.video.classList.remove('hidden');
+      el.standbyBar.classList.add('hidden');
+      el.corsBanner.classList.add('hidden');
+      el.corsDiagList.classList.add('hidden');
+
+      state.mode = 'live_cors';
+      state.pixelAccess = false;
+      state.forecastStart = null;
+      updateForecastRangeLabel();
+
+      const cleanUrl = IMGW_MERGE_URL;
+      const candidates = [];
+
+      if (state.proxyUrl) {
+        const prefix = normalizeProxyPrefix(state.proxyUrl);
+        candidates.push({
+          name: 'Własne Proxy',
+          kind: prefix.includes('allorigins.win/get') ? 'allorigins_json' : 'binary',
+          url: prefix + encodeURIComponent(cleanUrl),
+          badge: 'IMGW Proxy (Skaner OK)',
+        });
+      }
+
+      candidates.push({ name: 'IMGW Direct', kind: 'binary', url: cleanUrl, badge: 'IMGW Live (Skaner OK)' });
+      for (const p of PUBLIC_CORS_PROXIES) {
+        candidates.push({
+          name: p.name,
+          kind: p.kind,
+          url: p.build(cleanUrl),
+          badge: `IMGW Live · ${p.name}`,
+        });
+      }
+
+      setSourceBadge(`Wyścig ${candidates.length} bramek CORS...`, 'sky');
+      addLog(`Start równoległego obejścia CORS (${candidates.length} bramek: cors.lol, allorigins/get Base64, corsfix...)`, 'info');
+
+      const { winner, diagnostics } = await raceMp4Candidates(candidates, 22000);
+      if (myLoadId !== state.loadSeq) return;
+
+      if (winner) {
+        const sizeMb = (winner.blob.size / 1024 / 1024).toFixed(2);
+        addLog(`Sukces! Pobrano MERGE.mp4 przez ${winner.cand.name} (${sizeMb} MB) — pełny skaner i OCR gotowe.`, 'ok');
+        loadVideoBlob(winner.blob, winner.cand.badge);
+        return;
+      }
+
+      // Etap 2: próba bezpośredniego strumienia <video crossorigin="anonymous"> przez cors.lol
+      setSourceBadge('Próba strumienia CORS (Etap 2)...', 'sky');
+      const streamUrl = `https://api.cors.lol/?url=${encodeURIComponent(cleanUrl)}`;
+      const streamOk = await tryCrossOriginVideoStream(streamUrl, 9000);
+      if (myLoadId !== state.loadSeq) return;
+
+      if (streamOk) {
+        state.mode = 'proxy_blob';
+        state.pixelAccess = true;
+        state.isPlaying = true;
+        el.video.playbackRate = state.playbackSpeed;
+        el.video.play().catch(() => {});
+        updatePlayButtonUi();
+        setSourceBadge('IMGW Live · Stream CORS OK', 'emerald');
+        addLog('Sukces (Etap 2)! Strumień wideo przez cors.lol udostępnił piksele i OCR.', 'ok');
+        showToast('Połączono przez strumień CORS — uruchamiam OCR i skaner 8h!', 'success');
+        await detectForecastStartTimeFromSource();
+        scanFullForecast(true);
+        return;
+      }
+
+      diagnostics.push('cors.lol-stream: brak dostępu');
+      handleCorsBlockedFallback(true, diagnostics);
+    }
+
+    function handleCorsBlockedFallback(reloadWithoutCors = false, diagnostics = []) {
+      state.mode = 'live_view_only';
+      state.pixelAccess = false;
+      setSourceBadge('IMGW Live (Tryb Podglądu)', 'amber');
+      el.corsBanner.classList.remove('hidden');
+
+      if (diagnostics.length > 0) {
+        el.corsDiagList.textContent = `Diagnostyka bramek: ${diagnostics.join(' | ')}`;
+        el.corsDiagList.classList.remove('hidden');
+        addLog(`Bramki CORS nie zwróciły MP4 (${diagnostics.slice(0, 4).join(', ')}).`, 'warn');
+      } else {
+        addLog('Bramki CORS przekroczyły limit — wgraj pobrany plik MERGE.mp4 lub uruchom Symulator.', 'warn');
+      }
+
+      if (reloadWithoutCors) {
+        el.video.removeAttribute('crossorigin');
+        el.video.src = IMGW_MERGE_URL;
+        el.video.load();
+        el.video.play().catch(() => {});
+        state.isPlaying = true;
+        updatePlayButtonUi();
+      }
+
+      el.verdictIcon.textContent = '🔒';
+      el.verdictTitle.textContent = 'Tryb Podglądu (blokada CORS)';
+      el.verdictDesc.textContent = 'Wideo IMGW odtwarza się na żywo z Twoim celownikiem GPS, ale aby skaner pikseli i OCR mogły odczytać opady, wgraj plik MERGE.mp4, dodaj własny Cloudflare Worker lub włącz Symulator.';
+      el.liveFrameReadout.textContent = 'Brak dostępu do pikseli (CORS)';
+    }
+
+    async function loadViaProxy(proxyPrefix) {
+      const cleanProxy = normalizeProxyPrefix(proxyPrefix);
+      if (!cleanProxy) {
+        showToast('Wpisz adres prefiksu Proxy CORS (np. własny Cloudflare Worker).', 'error');
+        return;
+      }
+      state.proxyUrl = cleanProxy;
+      el.proxyInput.value = cleanProxy;
+      try { localStorage.setItem('merge_proxy_url', cleanProxy); } catch (_) {}
+
+      setSourceBadge('Pobieranie przez Proxy...', 'sky');
+      showToast('Pobieranie MERGE.mp4 przez Twoje Proxy CORS...');
+
+      try {
+        const cand = {
+          name: 'Własne Proxy',
+          kind: cleanProxy.includes('allorigins.win/get') ? 'allorigins_json' : 'binary',
+          url: cleanProxy + encodeURIComponent(IMGW_MERGE_URL),
+        };
+        const { blob } = await fetchMp4Candidate(cand, 22000, null);
+        addLog(`Pobrano MERGE.mp4 przez własne Proxy (${(blob.size / 1024 / 1024).toFixed(2)} MB).`, 'ok');
+        loadVideoBlob(blob, 'IMGW Proxy (Skaner OK)');
+      } catch (err) {
+        showToast(`Błąd pobierania przez Proxy: ${err.message}`, 'error');
+        setSourceBadge('Błąd Proxy', 'amber');
+      }
+    }
+
+    function loadVideoBlob(blob, badgeLabel = 'Plik MERGE.mp4 (Skaner OK)') {
+      const myLoadId = ++state.loadSeq;
+      if (state.localObjectUrl) URL.revokeObjectURL(state.localObjectUrl);
+      state.localObjectUrl = URL.createObjectURL(blob);
+
+      el.standbyBar.classList.add('hidden');
+      el.simCanvas.classList.add('hidden');
+      el.video.classList.remove('hidden');
+      el.corsBanner.classList.add('hidden');
+
+      state.mode = badgeLabel.includes('Proxy') || badgeLabel.includes('Live') ? 'proxy_blob' : 'local_file';
+      state.forecastStart = null;
+      updateForecastRangeLabel();
+      el.video.removeAttribute('crossorigin');
+      el.video.src = state.localObjectUrl;
+      el.video.load();
+
+      el.video.addEventListener('loadeddata', async function onLoaded() {
+        el.video.removeEventListener('loadeddata', onLoaded);
+        if (myLoadId !== state.loadSeq) return;
+        state.pixelAccess = true;
+        state.isPlaying = true;
+        el.video.playbackRate = state.playbackSpeed;
+        el.video.play().catch(() => {});
+        updatePlayButtonUi();
+        setSourceBadge(badgeLabel, 'emerald');
+        showToast('Załadowano wideo MERGE.mp4 — odczytuję zegar i skanuję 8h!', 'success');
+        await detectForecastStartTimeFromSource();
+        scanFullForecast(true);
+      });
+    }
+
+    /* =========================================================================
+     * 8. SYMULATOR MODELU MERGE 1.0 KM (W IDENTYCZNEJ PALECIE ALANA MANDALA)
+     * ========================================================================= */
+
+    /** Lekka mapa wektorowa Polski w trybie 0 MB (pozwala klikać GPS bez pobierania wideo) */
+    function renderStandbyMap() {
+      const W = el.simCanvas.width;
+      const H = el.simCanvas.height;
+      const ctx = simCtx;
+
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+      bgGrad.addColorStop(0, '#0f172a');
+      bgGrad.addColorStop(0.5, '#1e293b');
+      bgGrad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtelna siatka radarowa
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
+      ctx.lineWidth = 1;
+      for (let g = 90; g < W; g += 90) {
+        ctx.beginPath();
+        ctx.moveTo(g, 0);
+        ctx.lineTo(g, H);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, g);
+        ctx.lineTo(W, g);
+        ctx.stroke();
+      }
+
+      // Kontur Polski
+      ctx.save();
+      ctx.beginPath();
+      POLAND_OUTLINE_GEO.forEach(([lat, lon], i) => {
+        const pt = latLonToNorm(lat, lon);
+        if (i === 0) ctx.moveTo(pt.nx * W, pt.ny * H);
+        else ctx.lineTo(pt.nx * W, pt.ny * H);
+      });
+      ctx.closePath();
+      ctx.fillStyle = '#1e3a2f';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.stroke();
+      ctx.restore();
+
+      // 21 miast orientacyjnych
+      ctx.font = '600 14px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      for (const c of CITY_CONTROL_POINTS) {
+        const pt = latLonToNorm(c.lat, c.lon);
+        const px = pt.nx * W;
+        const py = pt.ny * H;
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+        ctx.fillText(c.name, px, py - 8);
+      }
+
+      // Górna plakietka statusu
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      roundRectPath(ctx, W * 0.04, H * 0.04, W * 0.44, H * 0.06, 10);
+      ctx.fill();
+      ctx.fillStyle = '#34d399';
+      ctx.font = '800 16px Inter, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('PWA · TRYB 0 MB (WYBIERZ PUNKT GPS)', W * 0.06, H * 0.078);
+    }
+
+    function enterStandbyMode() {
+      state.mode = 'standby';
+      state.pixelAccess = false;
+      state.isPlaying = false;
+      el.video.pause();
+      el.video.classList.add('hidden');
+      el.simCanvas.classList.remove('hidden');
+      el.standbyBar.classList.remove('hidden');
+      el.corsBanner.classList.add('hidden');
+      renderStandbyMap();
+      updatePlayButtonUi();
+      setSourceBadge('Tryb 0 MB (Gotowy)', 'emerald');
+      el.liveFrameReadout.textContent = 'Wideo wstrzymane (0 MB transferu)';
+      drawOverlay();
+    }
+
+    function startSimulatorMode() {
+      ++state.loadSeq;
+      el.video.pause();
+      el.standbyBar.classList.add('hidden');
+      el.video.classList.add('hidden');
+      el.simCanvas.classList.remove('hidden');
+      el.corsBanner.classList.add('hidden');
+
+      state.mode = 'simulator';
+      state.pixelAccess = true;
+      state.simProgress = 0;
+      state.isPlaying = true;
+      state.simLastTick = performance.now();
+
+      const now = new Date();
+      state.simStartClock = {
+        hours: now.getHours(),
+        minutes: Math.floor(now.getMinutes() / 10) * 10,
+        dayLabel: 'Symulacja',
+      };
+
+      renderSimulatorFrame(0);
+      updatePlayButtonUi();
+      setSourceBadge('Symulator MERGE 8h', 'fuchsia');
+      addLog('Uruchomiono Symulator MERGE 1.0 km z frontem deszczowo-śnieżnym przechodzącym przez Polskę.', 'info');
+      showToast('Tryb Symulatora aktywny — skanuję 8 godzin prognozy!', 'success');
+
+      detectForecastStartTimeFromSource().then(() => {
+        scanFullForecast(true);
+      });
+    }
+
+    function renderSimulatorFrame(progress) {
+      const W = el.simCanvas.width;
+      const H = el.simCanvas.height;
+      const ctx = simCtx;
+
+      // 1. Ciemne tło Morza Bałtyckiego i krajów sąsiednich
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+      bgGrad.addColorStop(0, '#1e2b3b');
+      bgGrad.addColorStop(0.35, '#3b4248');
+      bgGrad.addColorStop(1, '#4b5055');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, W, H);
+
+      // 2. Zielony kontur Polski z białą obwódką
+      ctx.save();
+      ctx.beginPath();
+      POLAND_OUTLINE_GEO.forEach(([lat, lon], i) => {
+        const pt = latLonToNorm(lat, lon);
+        if (i === 0) ctx.moveTo(pt.nx * W, pt.ny * H);
+        else ctx.lineTo(pt.nx * W, pt.ny * H);
+      });
+      ctx.closePath();
+      ctx.fillStyle = '#3f6e33';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.restore();
+
+      // 3. Ruchome komórki deszczu (zachód -> wschód przez Śląsk/Małopolskę) i śniegu (południe/Karpaty -> centrum)
+      const t = Math.max(0, Math.min(1, progress));
+
+      // Front deszczowy przesuwający się z SW (Wrocław/Opole) przez Sosnowiec/Katowice ku Warszawie/Lublinowi
+      const rainCenterX = (0.28 + t * 0.48) * W;
+      const rainCenterY = (0.76 - t * 0.22) * H;
+
+      drawPrecipBlob(ctx, rainCenterX, rainCenterY, 95, 65, -0.35, RAIN_PALETTE[0].hex);
+      drawPrecipBlob(ctx, rainCenterX + 8, rainCenterY - 4, 70, 46, -0.35, RAIN_PALETTE[2].hex);
+      drawPrecipBlob(ctx, rainCenterX + 14, rainCenterY - 8, 42, 26, -0.35, RAIN_PALETTE[4].hex);
+      drawPrecipBlob(ctx, rainCenterX + 18, rainCenterY - 10, 22, 14, -0.35, RAIN_PALETTE[6].hex);
+
+      // Druga mniejsza komórka na północy (Pomorze -> Warmia)
+      const northX = (0.22 + t * 0.45) * W;
+      const northY = (0.26 + t * 0.06) * H;
+      drawPrecipBlob(ctx, northX, northY, 72, 42, 0.2, RAIN_PALETTE[1].hex);
+      drawPrecipBlob(ctx, northX + 6, northY, 36, 22, 0.2, RAIN_PALETTE[3].hex);
+
+      // Strefa śniegu przesuwająca się od Zakopanego przez Kraków/Śląsk ku północy
+      const snowX = (0.64 - t * 0.22) * W;
+      const snowY = (0.86 - t * 0.24) * H;
+      drawPrecipBlob(ctx, snowX, snowY, 85, 58, 0.4, SNOW_PALETTE[0].hex);
+      drawPrecipBlob(ctx, snowX - 6, snowY - 4, 56, 38, 0.4, SNOW_PALETTE[2].hex);
+      drawPrecipBlob(ctx, snowX - 10, snowY - 6, 30, 20, 0.4, SNOW_PALETTE[4].hex);
+
+      // 4. Kropki 21 miast
+      ctx.font = 'bold 15px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      for (const c of CITY_CONTROL_POINTS) {
+        const px = c.nx * W;
+        const py = c.ny * H;
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.strokeText(c.name, px, py - 9);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(c.name, px, py - 9);
+      }
+
+      // 5. Tabliczka zegara IMGW w prawym górnym rogu (dokładna pozycja jak w oryginale)
+      const offsetMin = Math.round(t * FORECAST_HORIZON_MIN);
+      const totalMin = (state.simStartClock.hours * 60 + state.simStartClock.minutes + offsetMin) % 1440;
+      const hh = pad2(Math.floor(totalMin / 60));
+      const mm = pad2(totalMin % 60);
+
+      ctx.fillStyle = '#ffffff';
+      roundRectPath(ctx, W * 0.58, H * 0.048, W * 0.38, H * 0.064, 10);
+      ctx.fill();
+
+      ctx.fillStyle = '#1e293b';
+      ctx.font = '800 24px Inter, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`Symulacja  |  ${hh}:${mm}`, W * 0.605, H * 0.091);
+
+      // 6. Logo symulatora w lewym górnym rogu
+      ctx.fillStyle = 'rgba(15,23,42,0.75)';
+      roundRectPath(ctx, W * 0.04, H * 0.048, W * 0.27, H * 0.064, 10);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = '800 18px Inter, sans-serif';
+      ctx.fillText('MERGE 1.0 km TEST', W * 0.06, H * 0.088);
+    }
+
+    function drawPrecipBlob(ctx, x, y, rx, ry, rot, fill) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rot);
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function roundRectPath(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    /* =========================================================================
+     * 9. SKANER PEŁNEJ 8-GODZINNEJ PROGNOZY (49 KROKÓW CO 10 MINUT)
+     * ========================================================================= */
+
+    function seekVideoSafe(targetSec) {
+      return new Promise((resolve) => {
+        if (!el.video || !Number.isFinite(el.video.duration) || el.video.duration <= 0) {
+          resolve();
+          return;
+        }
+        const clamped = Math.max(0, Math.min(el.video.duration - 0.04, targetSec));
+        if (Math.abs(el.video.currentTime - clamped) < 0.02) {
+          resolve();
+          return;
+        }
+        let finished = false;
+        const done = () => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(timer);
+          el.video.removeEventListener('seeked', done);
+          resolve();
+        };
+        const timer = setTimeout(done, 450);
+        el.video.addEventListener('seeked', done, { once: true });
+        try {
+          el.video.currentTime = clamped;
+        } catch (_) {
+          done();
+        }
+      });
+    }
+
+    async function scanFullForecast(triggerNotifications = true) {
+      if (state.scanning) return;
+
+      if (!state.pixelAccess) {
+        showToast('Skaner wymaga dostępu do pikseli (wgraj plik MERGE.mp4, użyj Proxy lub Symulatora).', 'warn');
+        return;
+      }
+
+      if (state.mode !== 'simulator' && (!el.video.duration || el.video.readyState < 2)) {
+        showToast('Poczekaj chwilę na załadowanie klatek wideo...', 'warn');
+        return;
+      }
+
+      state.scanning = true;
+      el.scanOverlay.classList.remove('hidden');
+      el.scanProgressBar.style.width = '0%';
+      el.scanProgressText.textContent = 'Skanowanie 49 kroków (8 godzin prognozy)...';
+
+      const wasPlaying = state.isPlaying;
+      const savedProgress = getCurrentProgress();
+      if (state.mode !== 'simulator') el.video.pause();
+
+      const results = [];
+      const dur = state.mode === 'simulator' ? state.simDurationSec : el.video.duration;
+
+      try {
+        for (let i = 0; i < SCAN_STEPS; i++) {
+          const progress = i / (SCAN_STEPS - 1);
+          const offsetMin = Math.round(progress * FORECAST_HORIZON_MIN);
+
+          if (state.mode === 'simulator') {
+            renderSimulatorFrame(progress);
+          } else {
+            await seekVideoSafe(progress * dur);
+          }
+
+          const frameRes = analyzeCurrentFramePixels() || {
+            detected: false,
+            type: null,
+            maxLevel: 0,
+            label: 'Brak opadów',
+            hex: '#10b981',
+            coveragePct: 0,
+            nearestDistKm: null,
+            nearestBearing: '—',
+            nearestNx: null,
+            nearestNy: null,
+            directOverhead: false,
+          };
+
+          results.push({
+            stepIndex: i,
+            progress,
+            offsetMin,
+            clockStr: formatClockOffset(offsetMin),
+            ...frameRes,
+          });
+
+          const pct = Math.round(((i + 1) / SCAN_STEPS) * 100);
+          el.scanProgressBar.style.width = `${pct}%`;
+          el.scanProgressText.textContent = `Skanowanie klatki ${i + 1}/${SCAN_STEPS} (${formatEtaHuman(offsetMin)})`;
+
+          // Krótki oddech dla UI co 6 klatek
+          if (i % 6 === 0) await new Promise((r) => setTimeout(r, 0));
+        }
+
+        state.scanResults = results;
+        renderTimelineBars(results);
+        evaluateVerdictAndAlert(results, triggerNotifications);
+      } catch (err) {
+        addLog(`Błąd skanowania 8h: ${err.message}`, 'warn');
+        showToast('Wystąpił błąd podczas skanowania klatek.', 'error');
+      } finally {
+        // Przywróć pozycję sprzed skanu
+        if (state.mode === 'simulator') {
+          state.simProgress = savedProgress;
+          renderSimulatorFrame(savedProgress);
+        } else {
+          await seekVideoSafe(savedProgress * dur);
+          if (wasPlaying) el.video.play().catch(() => {});
+        }
+        state.scanning = false;
+        el.scanOverlay.classList.add('hidden');
+        refreshLiveFrameReadout();
+      }
+    }
+
+    function renderTimelineBars(results) {
+      if (!results || results.length === 0) {
+        el.timelineSummary.textContent = 'Brak skanu';
+        return;
+      }
+
+      const activeSteps = results.filter((r) => r.detected);
+      el.timelineSummary.textContent =
+        activeSteps.length > 0
+          ? `Wykryto opady w ${activeSteps.length}/${results.length} krokach`
+          : 'Czysto przez całe 8 godzin';
+
+      el.timelineBars.innerHTML = results
+        .map((r, idx) => {
+          const maxScale = r.type === 'snow' ? 6 : 9;
+          const heightPct = r.detected ? Math.max(22, Math.round((r.maxLevel / maxScale) * 100)) : 10;
+          const color = r.detected ? r.hex : 'rgba(148,163,184,0.35)';
+          const timeLbl = r.clockStr || `+${r.offsetMin}m`;
+          const tooltip = r.detected
+            ? `${timeLbl} (+${r.offsetMin}m): ${r.label} · ${r.nearestDistKm} km (${r.nearestBearing})`
+            : `${timeLbl} (+${r.offsetMin}m): Brak opadów`;
+          return `<button type="button" data-step="${idx}" title="${tooltip}" style="height:${heightPct}%; background:${color};" class="flex-1 rounded-t-sm hover:opacity-80 transition cursor-pointer min-w-[3px]"></button>`;
+        })
+        .join('');
+
+      el.timelineBars.querySelectorAll('button[data-step]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.step);
+          const step = state.scanResults[idx];
+          if (!step) return;
+          jumpToProgress(step.progress);
+        });
+      });
+    }
+
+    function evaluateVerdictAndAlert(results, triggerNotifications) {
+      const hits = results.filter((r) => r.detected);
+
+      if (hits.length === 0) {
+        el.verdictCard.className = 'rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 p-4 sm:p-5 shadow-sm space-y-3 transition-colors';
+        el.verdictIcon.textContent = '☀️';
+        el.verdictTitle.textContent = 'Brak opadów w promieniu ' + state.radiusKm + ' km';
+        el.verdictDesc.textContent = `Przez pełne 8 godzin prognozy (${formatClockOffset(0) || 'teraz'} → ${formatClockOffset(FORECAST_HORIZON_MIN) || '+8h'}) w okolicach punktu (${state.lat.toFixed(3)}°N, ${state.lon.toFixed(3)}°E) nie wykryto deszczu ani śniegu.`;
+        el.metricEta.textContent = 'Czysto 8h';
+        el.metricDist.textContent = `> ${state.radiusKm} km`;
+        el.metricPeak.textContent = 'Brak';
+        addLog(`Skan 8h zakończony: brak opadów w promieniu ${state.radiusKm} km.`, 'ok');
+        return;
+      }
+
+      const first = hits[0];
+      const last = hits[hits.length - 1];
+      const peak = hits.reduce((best, cur) => (cur.maxLevel > best.maxLevel ? cur : best), hits[0]);
+      const isSnow = peak.type === 'snow' || first.type === 'snow';
+      const icon = first.mixed ? '🌨️' : isSnow ? '❄️' : peak.maxLevel >= 6 ? '⛈️' : '🌧️';
+      const typeName = first.mixed ? 'Deszcz ze śniegiem' : isSnow ? 'Śnieg' : 'Deszcz';
+
+      const startClock = first.clockStr || `+${first.offsetMin}m`;
+      const endClock = last.clockStr || `+${last.offsetMin}m`;
+      const etaText = formatEtaHuman(first.offsetMin);
+
+      el.verdictCard.className = isSnow
+        ? 'rounded-2xl border border-fuchsia-400 dark:border-fuchsia-700 bg-fuchsia-50/80 dark:bg-fuchsia-950/40 p-4 sm:p-5 shadow-sm space-y-3 transition-colors'
+        : peak.maxLevel >= 6
+          ? 'rounded-2xl border border-red-400 dark:border-red-700 bg-red-50/80 dark:bg-red-950/40 p-4 sm:p-5 shadow-sm space-y-3 transition-colors'
+          : 'rounded-2xl border border-sky-400 dark:border-sky-700 bg-sky-50/80 dark:bg-sky-950/40 p-4 sm:p-5 shadow-sm space-y-3 transition-colors';
+
+      el.verdictIcon.textContent = icon;
+      el.verdictTitle.textContent = first.directOverhead
+        ? `${typeName} bezpośrednio nad celem!`
+        : `Zbliża się ${typeName.toLowerCase()} (${etaText})`;
+      el.verdictDesc.textContent = `Okno opadów: ${startClock} – ${endClock}. Najbliższa komórka: ${first.nearestDistKm} km z kierunku ${first.nearestBearing}. Szczyt intensywności: ${peak.label} (${peak.clockStr || `+${peak.offsetMin}m`}).`;
+
+      el.metricEta.textContent = etaText;
+      el.metricDist.textContent = `${first.nearestDistKm} km · ${first.nearestBearing}`;
+      el.metricPeak.textContent = peak.label;
+
+      addLog(`ALERT MERGE 8h: ${typeName} o ${startClock} (okno ${startClock}–${endClock}, dystans ${first.nearestDistKm} km z ${first.nearestBearing}, maks: ${peak.label}).`, 'alert');
+
+      if (triggerNotifications) {
+        const sig = `${typeName}_${first.offsetMin}_${peak.maxLevel}_${state.lat.toFixed(2)}_${state.lon.toFixed(2)}`;
+        if (sig !== state.lastAlertSignature) {
+          state.lastAlertSignature = sig;
+          firePrecipNotification(icon, typeName, startClock, endClock, first, peak);
+        }
+      }
+    }
+
+    /* =========================================================================
+     * 10. POWIADOMIENIA PUSH (NOTIFICATION API) I SYNTETYZOWANY DŹWIĘK (TONE.JS)
+     * ========================================================================= */
+
+    function isCloudConfigReady() {
+      return (
+        CLOUD_CONFIG.VAPID_PUBLIC_KEY &&
+        !CLOUD_CONFIG.VAPID_PUBLIC_KEY.includes('WKLEJ_SWOJ') &&
+        CLOUD_CONFIG.SUPABASE_URL &&
+        !CLOUD_CONFIG.SUPABASE_URL.includes('TWOJ_PROJEKT') &&
+        CLOUD_CONFIG.SUPABASE_ANON_KEY &&
+        !CLOUD_CONFIG.SUPABASE_ANON_KEY.includes('WKLEJ_SWOJ')
+      );
+    }
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = atob(base64);
+      const outputArray = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; i++) {
+        outputArray[i] = rawData.charCodeAt(i);
+      }
+      return outputArray;
+    }
+
+    function getDeviceId() {
+      try {
+        let id = localStorage.getItem('merge_device_uuid');
+        if (!id) {
+          if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+            id = crypto.randomUUID();
+          } else {
+            id = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+              const r = (Math.random() * 16) | 0;
+              const v = c === 'x' ? r : (r & 0x3) | 0x8;
+              return v.toString(16);
+            });
+          }
+          localStorage.setItem('merge_device_uuid', id);
+        }
+        return id;
+      } catch (_) {
+        return '00000000-0000-4000-8000-000000000001';
+      }
+    }
+
+    function setCloudSyncBadge(text, tone = 'slate') {
+      el.cloudSyncText.textContent = text;
+      const styles = {
+        slate: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+        emerald: 'bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+        sky: 'bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800',
+        amber: 'bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+        red: 'bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800',
+      };
+      const dots = {
+        slate: 'bg-slate-400',
+        emerald: 'bg-emerald-500',
+        sky: 'bg-sky-500 animate-pulse',
+        amber: 'bg-amber-500',
+        red: 'bg-red-500',
+      };
+      el.cloudSyncBadge.className = `inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full border ${styles[tone] || styles.slate}`;
+      el.cloudSyncDot.className = `w-1.5 h-1.5 rounded-full ${dots[tone] || dots.slate}`;
+    }
+
+    function saveAntiSpamPrefsLocal() {
+      try {
+        localStorage.setItem('merge_radius_km', String(state.radiusKm));
+        localStorage.setItem('merge_watch_rain', state.watchRain ? '1' : '0');
+        localStorage.setItem('merge_watch_snow', state.watchSnow ? '1' : '0');
+        localStorage.setItem('merge_min_intensity', String(state.minIntensity));
+        localStorage.setItem('merge_alert_horizon', String(state.alertHorizonMin));
+        localStorage.setItem('merge_cooldown_min', String(state.cooldownMin));
+        localStorage.setItem('merge_final_warning', String(state.finalWarningMin));
+        localStorage.setItem('merge_quiet_enabled', state.quietEnabled ? '1' : '0');
+        localStorage.setItem('merge_quiet_start', String(state.quietStart));
+        localStorage.setItem('merge_quiet_end', String(state.quietEnd));
+        localStorage.setItem('merge_override_storm', state.overrideStorm ? '1' : '0');
+      } catch (_) {}
+    }
+
+    function updatePushButtonUi() {
+      if (!('Notification' in window)) {
+        el.pushPermLabel.textContent = 'Brak Push';
+        el.pushPermBtn.disabled = true;
+        return;
+      }
+      if (state.cloudPushActive) {
+        el.pushPermLabel.textContent = 'Chmura Push OK';
+        el.pushPermBtn.className = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer';
+        el.enableCloudPushBtn.textContent = '✅ Alerty w Chmurze Aktywne';
+        el.enableCloudPushBtn.className = 'flex-1 min-w-[170px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer';
+        el.syncCloudBtn.classList.remove('hidden');
+        el.disableCloudPushBtn.classList.remove('hidden');
+      } else if (Notification.permission === 'denied') {
+        el.pushPermLabel.textContent = 'Push Zablok.';
+        el.pushPermBtn.className = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-600 text-white text-xs font-bold shadow-sm transition cursor-pointer';
+        el.enableCloudPushBtn.textContent = '🚫 Push zablokowany w przeglądarce';
+        el.syncCloudBtn.classList.add('hidden');
+        el.disableCloudPushBtn.classList.add('hidden');
+      } else {
+        el.pushPermLabel.textContent = 'Włącz Push';
+        el.pushPermBtn.className = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold shadow-sm transition cursor-pointer';
+        el.enableCloudPushBtn.textContent = '🔔 Włącz Alerty w Chmurze';
+        el.enableCloudPushBtn.className = 'flex-1 min-w-[170px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer';
+        el.syncCloudBtn.classList.add('hidden');
+        el.disableCloudPushBtn.classList.add('hidden');
+      }
+    }
+
+    async function syncSettingsToCloud(sub, silent = false) {
+      if (!sub) return false;
+      if (!isCloudConfigReady()) {
+        setCloudSyncBadge('Uzupełnij klucze', 'amber');
+        if (!silent) showToast('Uzupełnij CLOUD_CONFIG (Supabase i VAPID) w pliku index.html.', 'warn');
+        return false;
+      }
+
+      setCloudSyncBadge('Zapisywanie...', 'sky');
+      const json = sub.toJSON();
+      if (!json.endpoint || !json.keys || !json.keys.p256dh || !json.keys.auth) {
+        setCloudSyncBadge('Błąd kluczy Push', 'red');
+        return false;
+      }
+
+      const payload = {
+        p_id: getDeviceId(),
+        p_endpoint: json.endpoint,
+        p_p256dh: json.keys.p256dh,
+        p_auth: json.keys.auth,
+        p_lat: state.lat,
+        p_lon: state.lon,
+        p_radius_km: state.radiusKm,
+        p_watch_rain: state.watchRain,
+        p_watch_snow: state.watchSnow,
+        p_min_intensity: state.minIntensity,
+        p_alert_horizon_min: state.alertHorizonMin,
+        p_cooldown_min: state.cooldownMin,
+        p_final_warning_min: state.finalWarningMin,
+        p_quiet_start: state.quietEnabled ? state.quietStart : 0,
+        p_quiet_end: state.quietEnabled ? state.quietEnd : 0,
+        p_override_storm: state.overrideStorm,
+      };
+
+      try {
+        const res = await fetch(`${CLOUD_CONFIG.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/upsert_subscription`, {
+          method: 'POST',
+          headers: {
+            apikey: CLOUD_CONFIG.SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${CLOUD_CONFIG.SUPABASE_ANON_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const errTxt = await res.text().catch(() => '');
+          throw new Error(`HTTP ${res.status} ${errTxt.slice(0, 80)}`);
+        }
+        setCloudSyncBadge('Zsynchronizowano', 'emerald');
+        addLog(`Zapisano ustawienia w chmurze Supabase (GPS ${state.lat.toFixed(3)}, ${state.lon.toFixed(3)} · ${state.radiusKm} km · cooldown ${state.cooldownMin}m).`, 'ok');
+        if (!silent) showToast('Ustawienia alertów zapisane w chmurze!', 'success');
+        return true;
+      } catch (err) {
+        setCloudSyncBadge('Błąd zapisu', 'red');
+        addLog(`Błąd synchronizacji Supabase: ${err.message}`, 'warn');
+        if (!silent) showToast(`Nie udało się zapisać w Supabase: ${err.message}`, 'error');
+        return false;
+      }
+    }
+
+    function scheduleCloudSync() {
+      saveAntiSpamPrefsLocal();
+      if (!state.cloudPushActive || !state.pushSubscription) return;
+      clearTimeout(state.cloudSyncTimer);
+      setCloudSyncBadge('Oczekuje zapis...', 'sky');
+      state.cloudSyncTimer = setTimeout(() => {
+        syncSettingsToCloud(state.pushSubscription, true);
+      }, 650);
+    }
+
+    async function initServiceWorkerAndPushState() {
+      if (!('serviceWorker' in navigator)) return;
+      try {
+        const reg = await navigator.serviceWorker.register('./sw.js');
+        if ('PushManager' in window) {
+          const existingSub = await reg.pushManager.getSubscription();
+          if (existingSub && Notification.permission === 'granted') {
+            state.pushSubscription = existingSub;
+            state.cloudPushActive = true;
+            setCloudSyncBadge(isCloudConfigReady() ? 'Zsynchronizowano' : 'Uzupełnij klucze', isCloudConfigReady() ? 'emerald' : 'amber');
+            addLog('Wykryto aktywną subskrypcję PWA Web Push w tle.', 'ok');
+          } else if (!isCloudConfigReady()) {
+            setCloudSyncBadge('Uzupełnij klucze', 'amber');
+          }
+        }
+      } catch (err) {
+        addLog(`Service Worker niedostępny (wymaga HTTPS / GitHub Pages): ${err.message}`, 'info');
+      }
+      updatePushButtonUi();
+    }
+
+    async function requestPushPermission() {
+      if (!('Notification' in window)) {
+        showToast('Ta przeglądarka nie obsługuje powiadomień systemowych.', 'warn');
+        return;
+      }
+
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        showToast('Na iPhonie najpierw dodaj stronę do ekranu głównego (Udostępnij → Do ekranu początkowego).', 'warn');
+        return;
+      }
+
+      if (!isCloudConfigReady()) {
+        showToast('Najpierw wpisz VAPID_PUBLIC_KEY, SUPABASE_URL i SUPABASE_ANON_KEY w CLOUD_CONFIG w pliku index.html.', 'warn');
+        addLog('Brak konfiguracji CLOUD_CONFIG (klucze Supabase/VAPID). Otwórz index.html i uzupełnij sekcję na górze skryptu.', 'warn');
+        setCloudSyncBadge('Uzupełnij klucze', 'amber');
+        return;
+      }
+
+      try {
+        setCloudSyncBadge('Łączenie...', 'sky');
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+          setCloudSyncBadge('Brak zgody', 'amber');
+          updatePushButtonUi();
+          showToast('Brak zgody na powiadomienia Push (sprawdź ustawienia przeglądarki).', 'warn');
+          return;
+        }
+
+        const reg = await navigator.serviceWorker.register('./sw.js');
+        await navigator.serviceWorker.ready;
+
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(CLOUD_CONFIG.VAPID_PUBLIC_KEY),
+          });
+        }
+
+        state.pushSubscription = sub;
+        state.cloudPushActive = true;
+        updatePushButtonUi();
+
+        const ok = await syncSettingsToCloud(sub, true);
+        if (ok) {
+          showToast('Alerty w chmurze aktywne! Telefon nie będzie pobierał wideo MP4.', 'success');
+        }
+      } catch (err) {
+        setCloudSyncBadge('Błąd Push', 'red');
+        addLog(`Błąd aktywacji Web Push: ${err.message}`, 'warn');
+        showToast('Nie udało się włączyć Push: ' + err.message, 'error');
+      }
+    }
+
+    async function disableCloudPush() {
+      try {
+        if (state.pushSubscription) {
+          await state.pushSubscription.unsubscribe();
+        }
+        state.pushSubscription = null;
+        state.cloudPushActive = false;
+        setCloudSyncBadge('Wyłączone', 'slate');
+        updatePushButtonUi();
+        addLog('Wyłączono powiadomienia Push w chmurze na tym urządzeniu.', 'info');
+        showToast('Powiadomienia w chmurze zostały wyłączone.');
+      } catch (err) {
+        showToast('Błąd wyłączania Push: ' + err.message, 'error');
+      }
+    }
+
+    async function playAlertSound(kind = 'rain') {
+      if (!state.soundEnabled || typeof Tone === 'undefined') return;
+      try {
+        if (Tone.context.state !== 'running') {
+          await Tone.start();
+        }
+        const synth = new Tone.PolySynth(Tone.Synth, {
+          oscillator: { type: kind === 'snow' ? 'triangle' : 'sine' },
+          envelope: { attack: 0.02, decay: 0.18, sustain: 0.1, release: 0.45 },
+        }).toDestination();
+        synth.volume.value = -10;
+
+        const now = Tone.now();
+        if (kind === 'snow') {
+          synth.triggerAttackRelease('E5', '16n', now);
+          synth.triggerAttackRelease('B5', '16n', now + 0.14);
+          synth.triggerAttackRelease('G#6', '8n', now + 0.28);
+        } else if (kind === 'storm') {
+          synth.triggerAttackRelease(['C4', 'G4'], '8n', now);
+          synth.triggerAttackRelease(['C5', 'G5'], '8n', now + 0.18);
+          synth.triggerAttackRelease(['C5', 'G5'], '8n', now + 0.36);
+        } else {
+          synth.triggerAttackRelease('G4', '16n', now);
+          synth.triggerAttackRelease('C5', '8n', now + 0.15);
+        }
+        setTimeout(() => synth.dispose(), 1200);
+      } catch (_) {
+        // Ignoruj ograniczenia autoplay przeglądarki przed kliknięciem użytkownika
+      }
+    }
+
+    function firePrecipNotification(icon, typeName, startClock, endClock, first, peak) {
+      const soundKind = peak.maxLevel >= 6 ? 'storm' : first.type === 'snow' ? 'snow' : 'rain';
+      playAlertSound(soundKind);
+
+      const title = `${icon} Alert MERGE: ${typeName} o ${startClock}`;
+      const body = `Okno opadów: ${startClock}–${endClock} · Odległość: ${first.nearestDistKm} km (${first.nearestBearing}) · Maks: ${peak.label}`;
+
+      showToast(`${title} (${first.nearestDistKm} km · ${first.nearestBearing})`, 'warn');
+
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body });
+        } catch (_) {}
+      }
+    }
+
+    /* =========================================================================
+     * 11. RYSOWANIE NAKŁADKI GPS (CELOWNIK, PROMIEŃ KM, WEKTOR, SIATKA 21 MIAST)
+     * ========================================================================= */
+
+    function drawOverlay() {
+      const W = el.overlayCanvas.width;
+      const H = el.overlayCanvas.height;
+      const ctx = overlayCtx;
+      ctx.clearRect(0, 0, W, H);
+
+      // 1. Opcjonalna siatka kalibracyjna 21 miast
+      if (state.showCities) {
+        ctx.save();
+        ctx.font = 'bold 13px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        for (const c of CITY_CONTROL_POINTS) {
+          const pt = latLonToNorm(c.lat, c.lon);
+          const x = pt.nx * W;
+          const y = pt.ny * H;
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(x, y, 7, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.fillStyle = '#0f172a';
+          ctx.fillText(c.name, x + 1, y - 10);
+          ctx.fillStyle = '#fde047';
+          ctx.fillText(c.name, x, y - 11);
+        }
+        ctx.restore();
+      }
+
+      const center = latLonToNorm(state.lat, state.lon);
+      const cx = center.nx * W;
+      const cy = center.ny * H;
+
+      // 2. Okrąg promienia skanowania + wektor do najbliższej komórki opadu
+      if (state.showRadius) {
+        const pNorth = latLonToNorm(state.lat + state.radiusKm / 111.2, state.lon);
+        const pEast = latLonToNorm(
+          state.lat,
+          state.lon + state.radiusKm / (111.32 * Math.cos((state.lat * Math.PI) / 180))
+        );
+        const rx = Math.max(6, Math.hypot((pEast.nx - center.nx) * W, (pEast.ny - center.ny) * H));
+        const ry = Math.max(6, Math.hypot((pNorth.nx - center.nx) * W, (pNorth.ny - center.ny) * H));
+
+        const live = state.lastLiveFrameResult;
+        const isAlert = live && live.detected;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fillStyle = isAlert ? 'rgba(239, 68, 68, 0.14)' : 'rgba(56, 189, 248, 0.12)';
+        ctx.fill();
+        ctx.setLineDash([7, 5]);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = isAlert ? '#f43f5e' : '#38bdf8';
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Etykieta promienia
+        ctx.font = '700 12px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(15,23,42,0.85)';
+        ctx.fillRect(cx - 26, cy - ry - 22, 52, 18);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(`${state.radiusKm} km`, cx, cy - ry - 9);
+
+        // Wektor do najbliższego opadu w bieżącej klatce
+        if (isAlert && live.nearestNx !== null && live.nearestNy !== null) {
+          const tx = live.nearestNx * W;
+          const ty = live.nearestNy * H;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(tx, ty);
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#facc15';
+          ctx.stroke();
+
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(tx, ty, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 3. Celownik GPS użytkownika
+      ctx.save();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 14, cy);
+      ctx.lineTo(cx + 14, cy);
+      ctx.moveTo(cx, cy - 14);
+      ctx.lineTo(cx, cy + 14);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 12, cy);
+      ctx.lineTo(cx + 12, cy);
+      ctx.moveTo(cx, cy - 12);
+      ctx.lineTo(cx, cy + 12);
+      ctx.stroke();
+
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    /* =========================================================================
+     * 12. PĘTLA ANIMACJI, STEROWANIE ODTWARZANIEM I PODGLĄD BIEŻĄCEJ KLATKI
+     * ========================================================================= */
+
+    function getCurrentProgress() {
+      if (state.mode === 'simulator') return state.simProgress;
+      if (el.video.duration && Number.isFinite(el.video.duration) && el.video.duration > 0) {
+        return Math.max(0, Math.min(1, el.video.currentTime / el.video.duration));
+      }
+      return 0;
+    }
+
+    function updatePlayButtonUi() {
+      el.playPauseLabel.textContent = state.isPlaying ? 'Pauza' : 'Odtwórz';
+    }
+
+    function updateTimelineSliderLabel() {
+      const p = getCurrentProgress();
+      el.timelineSlider.value = Math.round(p * 1000);
+      const offsetMin = Math.round(p * FORECAST_HORIZON_MIN);
+      const clock = formatClockOffset(offsetMin) || '--:--';
+      const dur = state.mode === 'simulator' ? state.simDurationSec : (el.video.duration || 0);
+      const cur = p * dur;
+      el.frameTimeLabel.textContent = `${clock} (+${offsetMin} min · ${cur.toFixed(1)}s / ${dur.toFixed(1)}s)`;
+    }
+
+    function jumpToProgress(progress) {
+      const clamped = Math.max(0, Math.min(1, progress));
+      state.isPlaying = false;
+      updatePlayButtonUi();
+
+      if (state.mode === 'simulator') {
+        state.simProgress = clamped;
+        renderSimulatorFrame(clamped);
+        updateTimelineSliderLabel();
+        refreshLiveFrameReadout();
+      } else if (el.video.duration && Number.isFinite(el.video.duration)) {
+        el.video.pause();
+        el.video.currentTime = clamped * Math.max(0, el.video.duration - 0.04);
+        updateTimelineSliderLabel();
+        setTimeout(refreshLiveFrameReadout, 90);
+      }
+    }
+
+    function refreshLiveFrameReadout() {
+      if (!state.pixelAccess || state.scanning) {
+        drawOverlay();
+        return;
+      }
+      const res = analyzeCurrentFramePixels();
+      state.lastLiveFrameResult = res;
+
+      if (!res) {
+        el.liveFrameReadout.textContent = 'Brak odczytu klatki';
+      } else if (!res.detected) {
+        el.liveFrameReadout.innerHTML = '<span class="text-emerald-600 dark:text-emerald-400">Brak opadów w zasięgu</span>';
+      } else {
+        const icon = res.type === 'snow' ? '❄️' : '🌧️';
+        el.liveFrameReadout.innerHTML = `<span style="color:${res.hex}">${icon} ${res.label} · ${res.nearestDistKm} km (${res.nearestBearing})</span>`;
+      }
+      drawOverlay();
+    }
+
+    let lastLiveSampleTs = 0;
+
+    function mainAnimationLoop(now) {
+      if (state.mode === 'simulator' && state.isPlaying && !state.scanning) {
+        const dt = Math.min(0.1, (now - state.simLastTick) / 1000);
+        state.simProgress = (state.simProgress + (dt * state.playbackSpeed) / state.simDurationSec) % 1;
+        renderSimulatorFrame(state.simProgress);
+      }
+      state.simLastTick = now;
+
+      if (!state.scanning) {
+        updateTimelineSliderLabel();
+        // Analiza bieżącej klatki ~5 razy na sekundę (płynny wektor opadu bez obciążania CPU)
+        if (now - lastLiveSampleTs > 180) {
+          lastLiveSampleTs = now;
+          refreshLiveFrameReadout();
+        } else {
+          drawOverlay();
+        }
+      }
+
+      requestAnimationFrame(mainAnimationLoop);
+    }
+
+    /* =========================================================================
+     * 13. OBSŁUGA ZDARZEŃ, KOPIOWANIE WORKERA I INICJALIZACJA
+     * ========================================================================= */
+
+    function copyTextFallback(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast('Skopiowano kod Cloudflare Workera do schowka!', 'success');
+      } catch (_) {
+        showToast('Nie udało się automatycznie skopiować kodu.', 'error');
+      }
+      document.body.removeChild(ta);
+    }
+
+    function setCoordinates(lat, lon, label = '') {
+      state.lat = Math.max(48.5, Math.min(55.2, Number(lat)));
+      state.lon = Math.max(13.8, Math.min(24.5, Number(lon)));
+      state.locationLabel = label || `${state.lat.toFixed(3)}°N, ${state.lon.toFixed(3)}°E`;
+      el.latInput.value = state.lat.toFixed(4);
+      el.lonInput.value = state.lon.toFixed(4);
+      state.lastAlertSignature = '';
+
+      try {
+        localStorage.setItem('merge_lat', String(state.lat));
+        localStorage.setItem('merge_lon', String(state.lon));
+      } catch (_) {}
+
+      if (state.mode === 'standby') {
+        renderStandbyMap();
+      }
+      refreshLiveFrameReadout();
+      scheduleCloudSync();
+      if (state.pixelAccess && !state.scanning) {
+        scanFullForecast(false);
+      }
+    }
+
+    function toggleWatchdog() {
+      state.watchdogActive = !state.watchdogActive;
+      if (state.watchdogActive) {
+        el.watchdogDot.className = 'w-2 h-2 rounded-full bg-emerald-500 animate-pulse';
+        addLog('Włączono Strażnika: automatyczne odświeżanie prognozy co 10 minut.', 'ok');
+        showToast('Strażnik 10m aktywny!', 'success');
+        state.watchdogTimer = setInterval(() => {
+          addLog('Strażnik 10m: automatyczne sprawdzanie nowej prognozy IMGW...', 'info');
+          if (state.mode === 'simulator') {
+            scanFullForecast(true);
+          } else {
+            loadImgwLive();
+          }
+        }, 10 * 60 * 1000);
+      } else {
+        el.watchdogDot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        clearInterval(state.watchdogTimer);
+        addLog('Wyłączono Strażnika 10m.', 'info');
+        showToast('Strażnik 10m zatrzymany.');
+      }
+    }
+
+    function handleFileUpload(file) {
+      if (!file) return;
+      addLog(`Wczytano lokalny plik: ${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB).`, 'ok');
+      loadVideoBlob(file, `Plik: ${file.name.slice(0, 18)}`);
+    }
+
+    function initApp() {
+      // Przywróć zapisane ustawienia z localStorage
+      try {
+        const savedTheme = localStorage.getItem('merge_theme');
+        if (savedTheme === 'light') document.documentElement.classList.remove('dark');
+        const savedLat = parseFloat(localStorage.getItem('merge_lat'));
+        const savedLon = parseFloat(localStorage.getItem('merge_lon'));
+        if (!Number.isNaN(savedLat) && !Number.isNaN(savedLon)) {
+          state.lat = savedLat;
+          state.lon = savedLon;
+          el.latInput.value = savedLat.toFixed(4);
+          el.lonInput.value = savedLon.toFixed(4);
+        }
+        const savedProxy = localStorage.getItem('merge_proxy_url');
+        if (savedProxy) {
+          state.proxyUrl = savedProxy;
+          el.proxyInput.value = savedProxy;
+        }
+        const savedRadius = parseInt(localStorage.getItem('merge_radius_km'), 10);
+        if (!Number.isNaN(savedRadius)) {
+          state.radiusKm = Math.max(5, Math.min(80, savedRadius));
+          el.radiusSlider.value = String(state.radiusKm);
+          el.radiusValueLabel.textContent = `${state.radiusKm} km`;
+        }
+        if (localStorage.getItem('merge_watch_rain') !== null) {
+          state.watchRain = localStorage.getItem('merge_watch_rain') === '1';
+          el.watchRainCb.checked = state.watchRain;
+        }
+        if (localStorage.getItem('merge_watch_snow') !== null) {
+          state.watchSnow = localStorage.getItem('merge_watch_snow') === '1';
+          el.watchSnowCb.checked = state.watchSnow;
+        }
+        const savedMinInt = parseInt(localStorage.getItem('merge_min_intensity'), 10);
+        if (!Number.isNaN(savedMinInt)) {
+          state.minIntensity = savedMinInt;
+          el.minIntensitySelect.value = String(savedMinInt);
+        }
+        const savedHorizon = parseInt(localStorage.getItem('merge_alert_horizon'), 10);
+        if (!Number.isNaN(savedHorizon)) {
+          state.alertHorizonMin = savedHorizon;
+          el.alertHorizonSelect.value = String(savedHorizon);
+        }
+        const savedCooldown = parseInt(localStorage.getItem('merge_cooldown_min'), 10);
+        if (!Number.isNaN(savedCooldown)) {
+          state.cooldownMin = savedCooldown;
+          el.alertCooldownSelect.value = String(savedCooldown);
+        }
+        const savedFinal = parseInt(localStorage.getItem('merge_final_warning'), 10);
+        if (!Number.isNaN(savedFinal)) {
+          state.finalWarningMin = savedFinal;
+          el.alertFinalSelect.value = String(savedFinal);
+        }
+        if (localStorage.getItem('merge_quiet_enabled') !== null) {
+          state.quietEnabled = localStorage.getItem('merge_quiet_enabled') === '1';
+          el.quietEnabledCb.checked = state.quietEnabled;
+        }
+        const savedQStart = parseInt(localStorage.getItem('merge_quiet_start'), 10);
+        if (!Number.isNaN(savedQStart)) {
+          state.quietStart = savedQStart;
+          el.quietStartSelect.value = String(savedQStart);
+        }
+        const savedQEnd = parseInt(localStorage.getItem('merge_quiet_end'), 10);
+        if (!Number.isNaN(savedQEnd)) {
+          state.quietEnd = savedQEnd;
+          el.quietEndSelect.value = String(savedQEnd);
+        }
+        if (localStorage.getItem('merge_override_storm') !== null) {
+          state.overrideStorm = localStorage.getItem('merge_override_storm') === '1';
+          el.overrideStormCb.checked = state.overrideStorm;
+        }
+      } catch (_) {}
+      el.quietHoursControls.classList.toggle('opacity-40', !state.quietEnabled);
+      el.quietHoursControls.classList.toggle('pointer-events-none', !state.quietEnabled);
+
+      updatePushButtonUi();
+
+      // Motyw jasny/ciemny
+      el.themeToggleBtn.addEventListener('click', () => {
+        const isDark = document.documentElement.classList.toggle('dark');
+        try { localStorage.setItem('merge_theme', isDark ? 'dark' : 'light'); } catch (_) {}
+      });
+
+      // Przyciski globalne
+      el.watchdogBtn.addEventListener('click', toggleWatchdog);
+      el.pushPermBtn.addEventListener('click', requestPushPermission);
+
+      // Źródła wideo
+      el.loadImgwLiveBtn.addEventListener('click', loadImgwLive);
+      el.bannerRetryBypassBtn.addEventListener('click', loadImgwLive);
+      el.startSimBtn.addEventListener('click', startSimulatorMode);
+      el.bannerSimBtn.addEventListener('click', startSimulatorMode);
+      el.scanAllBtn.addEventListener('click', () => scanFullForecast(true));
+
+      el.mp4FileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          handleFileUpload(e.target.files[0]);
+          e.target.value = '';
+        }
+      });
+
+      // Drag & Drop pliku MERGE.mp4 bezpośrednio na mapę
+      ['dragenter', 'dragover'].forEach((ev) => {
+        el.dropZone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          el.dropOverlay.classList.remove('hidden');
+        });
+      });
+      ['dragleave', 'drop'].forEach((ev) => {
+        el.dropZone.addEventListener(ev, (e) => {
+          e.preventDefault();
+          el.dropOverlay.classList.add('hidden');
+        });
+      });
+      el.dropZone.addEventListener('drop', (e) => {
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) handleFileUpload(file);
+      });
+
+      // Kliknięcie na mapie ustawia współrzędne GPS
+      el.overlayCanvas.addEventListener('click', (e) => {
+        const rect = el.overlayCanvas.getBoundingClientRect();
+        const nx = (e.clientX - rect.left) / rect.width;
+        const ny = (e.clientY - rect.top) / rect.height;
+        const geo = normToLatLon(nx, ny);
+        addLog(`Ustawiono cel na mapie: ${geo.lat.toFixed(4)}°N, ${geo.lon.toFixed(4)}°E.`, 'info');
+        setCoordinates(geo.lat, geo.lon);
+      });
+
+      // Sterowanie odtwarzaniem
+      el.playPauseBtn.addEventListener('click', () => {
+        state.isPlaying = !state.isPlaying;
+        updatePlayButtonUi();
+        if (state.mode !== 'simulator') {
+          if (state.isPlaying) el.video.play().catch(() => {});
+          else el.video.pause();
+        }
+      });
+
+      el.stepPrevBtn.addEventListener('click', () => {
+        jumpToProgress(getCurrentProgress() - 10 / FORECAST_HORIZON_MIN);
+      });
+
+      el.stepNextBtn.addEventListener('click', () => {
+        jumpToProgress(getCurrentProgress() + 10 / FORECAST_HORIZON_MIN);
+      });
+
+      el.speedSelect.addEventListener('change', (e) => {
+        state.playbackSpeed = parseFloat(e.target.value) || 1;
+        el.video.playbackRate = state.playbackSpeed;
+      });
+
+      el.timelineSlider.addEventListener('input', (e) => {
+        jumpToProgress(Number(e.target.value) / 1000);
+      });
+
+      // Współrzędne ręczne, presety miast i GPS przeglądarki
+      el.latInput.addEventListener('change', () => setCoordinates(el.latInput.value, el.lonInput.value));
+      el.lonInput.addEventListener('change', () => setCoordinates(el.latInput.value, el.lonInput.value));
+
+      document.querySelectorAll('.city-preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [lat, lon, name] = btn.dataset.city.split(',');
+          addLog(`Przeniesiono cel na miasto: ${name}.`, 'info');
+          setCoordinates(parseFloat(lat), parseFloat(lon), name);
+        });
+      });
+
+      el.gpsLocateBtn.addEventListener('click', () => {
+        if (!navigator.geolocation) {
+          showToast('Brak obsługi GPS w tej przeglądarce.', 'error');
+          return;
+        }
+        showToast('Pobieranie lokalizacji GPS...');
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            addLog(`Pobrano współrzędne GPS: ${pos.coords.latitude.toFixed(4)}°N, ${pos.coords.longitude.toFixed(4)}°E.`, 'ok');
+            setCoordinates(pos.coords.latitude, pos.coords.longitude, 'Moja lokalizacja');
+            showToast('Ustawiono Twoją lokalizację GPS!', 'success');
+          },
+          (err) => {
+            showToast(`Błąd GPS: ${err.message}`, 'error');
+          },
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      });
+
+      // Promień, filtry opadów i próg czułości
+      el.radiusSlider.addEventListener('input', (e) => {
+        state.radiusKm = Number(e.target.value);
+        el.radiusValueLabel.textContent = `${state.radiusKm} km`;
+        refreshLiveFrameReadout();
+      });
+      el.radiusSlider.addEventListener('change', () => {
+        scheduleCloudSync();
+        if (state.pixelAccess) scanFullForecast(false);
+      });
+
+      el.watchRainCb.addEventListener('change', (e) => {
+        state.watchRain = e.target.checked;
+        scheduleCloudSync();
+        if (state.pixelAccess) scanFullForecast(false);
+      });
+      el.watchSnowCb.addEventListener('change', (e) => {
+        state.watchSnow = e.target.checked;
+        scheduleCloudSync();
+        if (state.pixelAccess) scanFullForecast(false);
+      });
+      el.minIntensitySelect.addEventListener('change', (e) => {
+        state.minIntensity = Number(e.target.value);
+        scheduleCloudSync();
+        if (state.pixelAccess) scanFullForecast(false);
+      });
+
+      // Ustawienia powiadomień w chmurze (anty-spam) i przyciski trybu 0 MB
+      el.standbyLoadLiveBtn.addEventListener('click', loadImgwLive);
+      el.standbySimBtn.addEventListener('click', startSimulatorMode);
+      el.enableCloudPushBtn.addEventListener('click', requestPushPermission);
+      el.disableCloudPushBtn.addEventListener('click', disableCloudPush);
+      el.syncCloudBtn.addEventListener('click', () => {
+        if (state.pushSubscription) syncSettingsToCloud(state.pushSubscription, false);
+      });
+
+      el.alertHorizonSelect.addEventListener('change', (e) => {
+        state.alertHorizonMin = Number(e.target.value);
+        scheduleCloudSync();
+      });
+      el.alertCooldownSelect.addEventListener('change', (e) => {
+        state.cooldownMin = Number(e.target.value);
+        scheduleCloudSync();
+      });
+      el.alertFinalSelect.addEventListener('change', (e) => {
+        state.finalWarningMin = Number(e.target.value);
+        scheduleCloudSync();
+      });
+      el.quietEnabledCb.addEventListener('change', (e) => {
+        state.quietEnabled = e.target.checked;
+        el.quietHoursControls.classList.toggle('opacity-40', !state.quietEnabled);
+        el.quietHoursControls.classList.toggle('pointer-events-none', !state.quietEnabled);
+        scheduleCloudSync();
+      });
+      el.quietStartSelect.addEventListener('change', (e) => {
+        state.quietStart = Number(e.target.value);
+        scheduleCloudSync();
+      });
+      el.quietEndSelect.addEventListener('change', (e) => {
+        state.quietEnd = Number(e.target.value);
+        scheduleCloudSync();
+      });
+      el.overrideStormCb.addEventListener('change', (e) => {
+        state.overrideStorm = e.target.checked;
+        scheduleCloudSync();
+      });
+
+      // Instalacja PWA (Android / Desktop Chrome / Edge)
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        state.deferredInstallPrompt = e;
+        el.pwaInstallBtn.classList.remove('hidden');
+      });
+      el.pwaInstallBtn.addEventListener('click', async () => {
+        if (!state.deferredInstallPrompt) return;
+        state.deferredInstallPrompt.prompt();
+        const choice = await state.deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          showToast('Zainstalowano Radar MERGE jako aplikację PWA!', 'success');
+        }
+        state.deferredInstallPrompt = null;
+        el.pwaInstallBtn.classList.add('hidden');
+      });
+
+      // Ręczna korekta godziny startowej i ponowny OCR
+      el.startTimeInput.addEventListener('change', (e) => {
+        const val = e.target.value;
+        if (!val || !val.includes(':')) return;
+        const [hh, mm] = val.split(':').map(Number);
+        if (Number.isNaN(hh) || Number.isNaN(mm)) return;
+        state.forecastStart = { hours: hh, minutes: mm, source: 'manual' };
+        updateForecastRangeLabel();
+        el.ocrStatusText.textContent = `Ustawiono ręcznie: ${formatClockOffset(0)} → ${formatClockOffset(FORECAST_HORIZON_MIN)}`;
+        if (state.scanResults.length > 0) {
+          state.scanResults.forEach((r) => { r.clockStr = formatClockOffset(r.offsetMin); });
+          renderTimelineBars(state.scanResults);
+          evaluateVerdictAndAlert(state.scanResults, false);
+        }
+      });
+
+      el.reocrBtn.addEventListener('click', async () => {
+        await detectForecastStartTimeFromSource();
+        if (state.scanResults.length > 0) {
+          state.scanResults.forEach((r) => { r.clockStr = formatClockOffset(r.offsetMin); });
+          renderTimelineBars(state.scanResults);
+          evaluateVerdictAndAlert(state.scanResults, false);
+        }
+      });
+
+      // Zaawansowane: Proxy CORS, kopiowanie kodu Workera, warstwy i kalibracja
+      el.loadProxyBtn.addEventListener('click', () => loadViaProxy(el.proxyInput.value));
+      el.copyWorkerBtn.addEventListener('click', () => copyTextFallback(CLOUDFLARE_WORKER_SNIPPET));
+
+      el.showCitiesCb.addEventListener('change', (e) => {
+        state.showCities = e.target.checked;
+        drawOverlay();
+      });
+      el.showRadiusCb.addEventListener('change', (e) => {
+        state.showRadius = e.target.checked;
+        drawOverlay();
+      });
+
+      el.calXSlider.addEventListener('input', (e) => {
+        state.calOffsetX = Number(e.target.value);
+        el.calXVal.textContent = String(state.calOffsetX);
+        if (state.mode === 'standby') renderStandbyMap();
+        drawOverlay();
+      });
+      el.calYSlider.addEventListener('input', (e) => {
+        state.calOffsetY = Number(e.target.value);
+        el.calYVal.textContent = String(state.calOffsetY);
+        if (state.mode === 'standby') renderStandbyMap();
+        drawOverlay();
+      });
+      el.resetCalBtn.addEventListener('click', () => {
+        state.calOffsetX = 0;
+        state.calOffsetY = 0;
+        el.calXSlider.value = '0';
+        el.calYSlider.value = '0';
+        el.calXVal.textContent = '0';
+        el.calYVal.textContent = '0';
+        drawOverlay();
+      });
+
+      // Dźwięk i test alertu
+      el.soundEnabledCb.addEventListener('change', (e) => {
+        state.soundEnabled = e.target.checked;
+      });
+
+      el.testAlertBtn.addEventListener('click', () => {
+        const fakeFirst = { type: 'snow', offsetMin: 30, nearestDistKm: 12, nearestBearing: 'SW' };
+        const fakePeak = { maxLevel: 4, label: 'Dość silny śnieg' };
+        firePrecipNotification('❄️', 'Testowy śnieg', formatClockOffset(30) || '22:50', formatClockOffset(140) || '00:40', fakeFirst, fakePeak);
+        addLog('Wysłano testowe powiadomienie dźwiękowe i Push.', 'ok');
+      });
+
+      // Start pętli renderowania w trybie 0 MB (bez automatycznego pobierania MP4 na starcie)
+      enterStandbyMode();
+      initServiceWorkerAndPushState();
+      addLog('Uruchomiono PWA w trybie 0 MB. Kliknij „IMGW Live”, jeśli chcesz pobrać wideo radaru.', 'info');
+      requestAnimationFrame(mainAnimationLoop);
+    }
+
+    window.addEventListener('DOMContentLoaded', initApp);
+  </script>
+</body>
+</html>
