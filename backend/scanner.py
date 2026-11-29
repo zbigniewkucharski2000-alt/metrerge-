@@ -241,6 +241,31 @@ def main():
         now_iso = now_local.isoformat()
 
         for u in users:
+            # Ręczny test powiadomień z aplikacji (omija pogodę, ciszę nocną i cooldown)
+            if u.get("test_requested"):
+                test_payload = {
+                    "title": "🧪 Test Radar MERGE działa!",
+                    "body": f"Chmura → telefon OK ({now_local.strftime('%H:%M')}) · Promień: {u['radius_km']} km",
+                    "tag": "merge-radar-test",
+                }
+                try:
+                    webpush(
+                        subscription_info={
+                            "endpoint": u["endpoint"],
+                            "keys": {"p256dh": u["p256dh"], "auth": u["auth"]},
+                        },
+                        data=json.dumps(test_payload),
+                        vapid_private_key=VAPID_PRIVATE_KEY,
+                        vapid_claims={"sub": VAPID_EMAIL},
+                    )
+                    update_user_state(u["id"], {"test_requested": False})
+                    print(f"[{u['id']}] Wysłano testowy Push.")
+                except WebPushException as ex:
+                    print(f"[{u['id']}] Błąd testowego Push: {ex}")
+                    if ex.response is not None and ex.response.status_code in (404, 410):
+                        delete_subscription(u["id"])
+                        continue
+
             hits = scan_for_user(frames, u)
 
             if not hits:
@@ -301,7 +326,7 @@ def main():
                     "clear_streak": 0,
                     "last_alert_at": now_iso,
                     "last_peak_level": max(u["last_peak_level"], peak["level"]),
-                    "final_warning_sent": new_final_sent or (first["offset"] <= u["final_warning_min"]),
+                    "final_warning_sent": new_final_sent or (u["final_warning_min"] > 0 and first["offset"] <= u["final_warning_min"]),
                 })
             except WebPushException as ex:
                 if ex.response is not None and ex.response.status_code in (404, 410):
