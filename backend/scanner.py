@@ -224,6 +224,8 @@ def delete_subscription(uid):
 
 def main():
     resp = requests.get(f"{SUPABASE_URL}/rest/v1/subscriptions?select=*", headers=sb_headers(), timeout=20)
+    if not resp.ok:
+        print(f"Supabase HTTP {resp.status_code}: {resp.text}")
     resp.raise_for_status()
     users = resp.json()
     if not users:
