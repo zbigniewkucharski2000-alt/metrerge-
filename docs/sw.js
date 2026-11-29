@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'merge-radar-pwa-v1';
+const CACHE_NAME = 'merge-radar-pwa-v2';
 const STATIC_ASSETS = [
   './',
   './index.html',
