@@ -1,4 +1,4 @@
-f<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="pl" class="dark">
 <head>
   <meta charset="UTF-8" />
@@ -577,6 +577,9 @@ f<!DOCTYPE html>
             <button id="sync-cloud-btn" type="button" class="hidden inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
               💾 Zapisz teraz
             </button>
+            <button id="test-cloud-push-btn" type="button" class="hidden inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+              🧪 Test z chmury
+            </button>
             <button id="disable-cloud-push-btn" type="button" class="hidden inline-flex items-center justify-center gap-1 px-3 py-2.5 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-900/50 text-red-700 dark:text-red-300 text-xs font-bold transition cursor-pointer">
               Wyłącz
             </button>
@@ -1068,6 +1071,7 @@ f<!DOCTYPE html>
       cloudSyncText: document.getElementById('cloud-sync-text'),
       enableCloudPushBtn: document.getElementById('enable-cloud-push-btn'),
       syncCloudBtn: document.getElementById('sync-cloud-btn'),
+      testCloudPushBtn: document.getElementById('test-cloud-push-btn'),
       disableCloudPushBtn: document.getElementById('disable-cloud-push-btn'),
       alertHorizonSelect: document.getElementById('alert-horizon-select'),
       alertCooldownSelect: document.getElementById('alert-cooldown-select'),
@@ -2467,12 +2471,14 @@ f<!DOCTYPE html>
         el.enableCloudPushBtn.textContent = '✅ Alerty w Chmurze Aktywne';
         el.enableCloudPushBtn.className = 'flex-1 min-w-[170px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer';
         el.syncCloudBtn.classList.remove('hidden');
+        el.testCloudPushBtn.classList.remove('hidden');
         el.disableCloudPushBtn.classList.remove('hidden');
       } else if (Notification.permission === 'denied') {
         el.pushPermLabel.textContent = 'Push Zablok.';
         el.pushPermBtn.className = 'inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-600 text-white text-xs font-bold shadow-sm transition cursor-pointer';
         el.enableCloudPushBtn.textContent = '🚫 Push zablokowany w przeglądarce';
         el.syncCloudBtn.classList.add('hidden');
+        el.testCloudPushBtn.classList.add('hidden');
         el.disableCloudPushBtn.classList.add('hidden');
       } else {
         el.pushPermLabel.textContent = 'Włącz Push';
@@ -2480,6 +2486,7 @@ f<!DOCTYPE html>
         el.enableCloudPushBtn.textContent = '🔔 Włącz Alerty w Chmurze';
         el.enableCloudPushBtn.className = 'flex-1 min-w-[170px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-extrabold shadow-sm transition cursor-pointer';
         el.syncCloudBtn.classList.add('hidden');
+        el.testCloudPushBtn.classList.add('hidden');
         el.disableCloudPushBtn.classList.add('hidden');
       }
     }
@@ -2642,6 +2649,49 @@ f<!DOCTYPE html>
         showToast('Powiadomienia w chmurze zostały wyłączone.');
       } catch (err) {
         showToast('Błąd wyłączania Push: ' + err.message, 'error');
+      }
+    }
+
+    async function requestCloudTestPush() {
+      if (!state.cloudPushActive || !state.pushSubscription) {
+        showToast('Najpierw włącz Alerty w Chmurze.', 'warn');
+        return;
+      }
+      if (!isCloudConfigReady()) {
+        showToast('Uzupełnij CLOUD_CONFIG (Supabase i VAPID) w pliku index.html.', 'warn');
+        return;
+      }
+
+      // Zapisz najnowsze ustawienia przed wysłaniem zlecenia testu
+      const synced = await syncSettingsToCloud(state.pushSubscription, true);
+      if (!synced) return;
+
+      el.testCloudPushBtn.disabled = true;
+      const origLabel = el.testCloudPushBtn.textContent;
+      el.testCloudPushBtn.textContent = '⏳ Zlecanie...';
+
+      try {
+        const res = await fetch(`${CLOUD_CONFIG.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/request_test_push`, {
+          method: 'POST',
+          headers: {
+            apikey: CLOUD_CONFIG.SUPABASE_ANON_KEY,
+            Authorization: `Bearer ${CLOUD_CONFIG.SUPABASE_ANON_KEY}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ p_id: getDeviceId() }),
+        });
+        if (!res.ok) {
+          const errTxt = await res.text().catch(() => '');
+          throw new Error(`HTTP ${res.status} ${errTxt.slice(0, 80)}`);
+        }
+        addLog('Zlecono testowy Push z chmury. Zamknij PWA i zablokuj ekran — Push przyjdzie przy najbliższym skanie (lub odpal Run workflow na GitHubie).', 'ok');
+        showToast('Test zlecony! Zablokuj ekran — Push przyjdzie przy najbliższym skanie (do 10 min).', 'success');
+      } catch (err) {
+        addLog(`Błąd zlecenia testu w chmurze: ${err.message}`, 'warn');
+        showToast(`Nie udało się zlecić testu: ${err.message}`, 'error');
+      } finally {
+        el.testCloudPushBtn.disabled = false;
+        el.testCloudPushBtn.textContent = origLabel;
       }
     }
 
@@ -3192,6 +3242,7 @@ f<!DOCTYPE html>
       el.syncCloudBtn.addEventListener('click', () => {
         if (state.pushSubscription) syncSettingsToCloud(state.pushSubscription, false);
       });
+      el.testCloudPushBtn.addEventListener('click', requestCloudTestPush);
 
       el.alertHorizonSelect.addEventListener('change', (e) => {
         state.alertHorizonMin = Number(e.target.value);
