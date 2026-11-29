@@ -18,10 +18,10 @@ SCAN_STEPS = 49
 HORIZON_MIN = 480
 WARSAW_TZ = ZoneInfo("Europe/Warsaw")
 
-SUPABASE_URL = os.environ["SUPABASE_URL"].rstrip("/")
-SUPABASE_KEY = os.environ["SUPABASE_SERVICE_KEY"]
-VAPID_PRIVATE_KEY = os.environ["VAPID_PRIVATE_KEY"]
-VAPID_EMAIL = os.environ.get("VAPID_EMAIL", "mailto:alert@example.com")
+SUPABASE_URL = os.environ["SUPABASE_URL"].strip().rstrip("/")
+SUPABASE_KEY = os.environ["SUPABASE_SERVICE_KEY"].strip()
+VAPID_PRIVATE_KEY = os.environ["VAPID_PRIVATE_KEY"].strip()
+VAPID_EMAIL = os.environ.get("VAPID_EMAIL", "mailto:alert@example.com").strip()
 
 CITY_POINTS = [
     (54.3520, 18.6466, 0.460, 0.233), (54.1941, 16.1715, 0.264, 0.246),
